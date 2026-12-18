@@ -37,6 +37,78 @@ const INITIAL_FORM: FormState = {
 
 const DRAFT_NAMESPACE = 'cosmosvote:proposal_draft:';
 
+/** Maximum length of a generated draft-sharing URL before it is rejected. */
+const MAX_DRAFT_URL_LENGTH = 2000;
+
+/** Encode a FormState into a URL-safe base64 string. */
+function encodeDraft(form: FormState): string {
+  const json = JSON.stringify({
+    title: form.title,
+    description: form.description,
+    quorum: form.quorum,
+    duration: form.duration,
+    discussion_url: form.discussion_url,
+  });
+  const bytes = new TextEncoder().encode(json);
+  let binary = '';
+  bytes.forEach(b => {
+    binary += String.fromCharCode(b);
+  });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Decode a URL-safe base64 string back into a validated FormState, or null. */
+function decodeDraft(encoded: string): FormState | null {
+  try {
+    const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const json = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(json) as Partial<FormState>;
+    if (
+      typeof parsed.title === 'string' &&
+      typeof parsed.description === 'string' &&
+      typeof parsed.quorum === 'string' &&
+      typeof parsed.duration === 'string'
+    ) {
+      return {
+        title: parsed.title.slice(0, 128),
+        description: parsed.description.slice(0, 1024),
+        quorum: parsed.quorum,
+        duration: parsed.duration,
+        discussion_url: typeof parsed.discussion_url === 'string' ? parsed.discussion_url.slice(0, 512) : '',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Builds a shareable draft URL from the current form state. */
+function buildDraftUrl(form: FormState): string {
+  const base =
+    typeof window !== 'undefined' && window.location
+      ? `${window.location.origin}${window.location.pathname}`
+      : '';
+  return `${base}?draft=${encodeDraft(form)}`;
+}
+
+/** Reads the ?draft= query param from the current URL, if present. */
+function readDraftParam(): string | null {
+  if (typeof window === 'undefined' || !window.location) return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('draft');
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Sanitise a wallet address so it can never escape the draft namespace.
  * Only alphanumerics are kept; everything else is replaced with `_`.
@@ -186,6 +258,9 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showRestorePrompt, setShowRestorePrompt] = useState(false);
+  const [pendingSharedDraft, setPendingSharedDraft] = useState<FormState | null>(null);
+  const [draftShareUrl, setDraftShareUrl] = useState<string | null>(null);
+  const [draftShareStatus, setDraftShareStatus] = useState<'idle' | 'copied' | 'error' | 'tooLong'>('idle');
   const [createdProposalId, setCreatedProposalId] = useState<number | null>(null);
   const [shareStatus, setShareStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -194,16 +269,32 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
   // when the wallet changes or disconnects.
   const draftOwnerRef = useRef<string | null>(null);
 
-  // On mount / wallet change: check for a saved draft and prompt the user to restore it
+  // On mount / wallet change: check for a saved draft and prompt the user to restore it.
+  // Also parse a shared ?draft= URL param and pre-fill the form (prompting first if a
+  // saved draft already exists for this wallet).
   useEffect(() => {
     let cancelled = false;
     draftOwnerRef.current = walletAddress;
+
+    const sharedParam = readDraftParam();
+    const sharedDraft = sharedParam ? decodeDraft(sharedParam) : null;
+
     loadDraft(walletAddress).then(draft => {
       if (cancelled) return;
-      if (draft && (draft.title || draft.description)) {
+      const hasSavedDraft = !!(draft && (draft.title || draft.description));
+
+      if (sharedDraft) {
+        if (hasSavedDraft) {
+          // Do not overwrite the recipient's saved draft without confirmation
+          setPendingSharedDraft(sharedDraft);
+        } else {
+          setForm(sharedDraft);
+        }
+      } else if (hasSavedDraft) {
         setShowRestorePrompt(true);
       }
     });
+
     return () => {
       cancelled = true;
     };
@@ -268,6 +359,50 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
   function handleDiscardDraft() {
     void clearDraft(walletAddress);
     setShowRestorePrompt(false);
+  }
+
+  function handleAcceptSharedDraft() {
+    if (pendingSharedDraft) {
+      setForm(pendingSharedDraft);
+      scheduleAutosave(pendingSharedDraft);
+    }
+    setPendingSharedDraft(null);
+    setShowRestorePrompt(false);
+  }
+
+  function handleRejectSharedDraft() {
+    setPendingSharedDraft(null);
+    // Fall back to prompting for the recipient's own saved draft
+    void loadDraft(walletAddress).then(draft => {
+      if (draft && (draft.title || draft.description)) {
+        setShowRestorePrompt(true);
+      }
+    });
+  }
+
+  async function handleShareDraft() {
+    const url = buildDraftUrl(form);
+    if (url.length > MAX_DRAFT_URL_LENGTH) {
+      // Try truncating optional fields (discussion_url, then description) to fit
+      let trimmed: FormState = { ...form, discussion_url: '' };
+      let trimmedUrl = buildDraftUrl(trimmed);
+      if (trimmedUrl.length > MAX_DRAFT_URL_LENGTH) {
+        trimmed = { ...trimmed, description: trimmed.description.slice(0, 256) };
+        trimmedUrl = buildDraftUrl(trimmed);
+      }
+      if (trimmedUrl.length > MAX_DRAFT_URL_LENGTH) {
+        setDraftShareUrl(null);
+        setDraftShareStatus('tooLong');
+        return;
+      }
+      setDraftShareUrl(trimmedUrl);
+      const ok = await copyToClipboard(trimmedUrl);
+      setDraftShareStatus(ok ? 'copied' : 'error');
+      return;
+    }
+    setDraftShareUrl(url);
+    const ok = await copyToClipboard(url);
+    setDraftShareStatus(ok ? 'copied' : 'error');
   }
 
   async function handleShare(proposalId: number) {
@@ -575,6 +710,60 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
           </button>
         </div>
 
+        {/* Shared draft confirmation banner */}
+        {pendingSharedDraft && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: '1rem',
+              padding: '0.75rem',
+              background: '#fefce8',
+              border: '1px solid #fde047',
+              borderRadius: 6,
+              fontSize: '0.875rem',
+              color: '#854d0e',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <span>A shared draft was found in the link. Replace your saved draft with it?</span>
+            <div style={{ display: 'flex', gap: '0.5rem', flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={handleAcceptSharedDraft}
+                style={{
+                  background: '#2563eb',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 4,
+                  padding: '0.25rem 0.75rem',
+                  fontSize: '0.8rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Use shared draft
+              </button>
+              <button
+                type="button"
+                onClick={handleRejectSharedDraft}
+                style={{
+                  background: 'none',
+                  color: '#64748b',
+                  border: '1px solid #d1d5db',
+                  borderRadius: 4,
+                  padding: '0.25rem 0.75rem',
+                  fontSize: '0.8rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Keep mine
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Restore draft banner */}
         {showRestorePrompt && (
           <div
@@ -785,6 +974,47 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
           </div>
 
+          {/* Draft share feedback */}
+          {draftShareStatus === 'tooLong' && (
+            <div
+              role="alert"
+              style={{
+                margin: '1rem 0 0',
+                padding: '0.75rem',
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                borderRadius: 6,
+                fontSize: '0.875rem',
+                color: '#dc2626',
+              }}
+            >
+              Draft is too large to share via URL. Shorten the description or remove the discussion link.
+            </div>
+          )}
+          {draftShareUrl && (
+            <div style={{ margin: '1rem 0 0' }}>
+              <label htmlFor="cp-draft-share-url" style={labelStyle}>Draft share link</label>
+              <input
+                id="cp-draft-share-url"
+                type="text"
+                readOnly
+                value={draftShareUrl}
+                onFocus={e => e.currentTarget.select()}
+                style={{ ...inputStyle('title'), background: '#f8fafc', color: '#334155' }}
+              />
+              {draftShareStatus === 'copied' && (
+                <div style={{ fontSize: '0.75rem', color: '#15803d', marginTop: '0.25rem' }}>
+                  ✓ Draft link copied to clipboard
+                </div>
+              )}
+              {draftShareStatus === 'error' && (
+                <div role="alert" style={errorStyle}>
+                  Could not copy the link. Please copy it manually from the field above.
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Submission error */}
           {submitError && (
             <div style={{
@@ -804,6 +1034,24 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
           {/* Actions */}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
+            <button
+              type="button"
+              onClick={handleShareDraft}
+              disabled={submitting}
+              style={{
+                background: 'none',
+                color: '#2563eb',
+                border: '1px solid #93c5fd',
+                borderRadius: 6,
+                padding: '0.5rem 1.25rem',
+                fontSize: '0.875rem',
+                cursor: submitting ? 'not-allowed' : 'pointer',
+                opacity: submitting ? 0.6 : 1,
+                marginRight: 'auto',
+              }}
+            >
+              Share Draft
+            </button>
             <button
               type="button"
               onClick={onCancel}

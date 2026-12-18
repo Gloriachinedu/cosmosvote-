@@ -15,6 +15,7 @@ env:
 # Required status checks (configure these as branch protection rules for main/develop):
 #   - "Secrets Scan" (secret-scan)  — gitleaks over full git history; violations block merge (#488)
 #   - "Env Example Check" (env-check) — validates .env.example documentation; failures block merge (#489)
+#   - "SRI Check" (sri-check) — ensures CDN-loaded assets in frontend/index.html use SRI (#528)
 jobs:
   # Issue #488: block PRs that commit secrets. fetch-depth: 0 scans the full git
   # history on first run; false positives are suppressed via .gitleaks.toml.
@@ -39,6 +40,53 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Validate .env.example documentation
         run: bash scripts/check_env_example.sh
+
+  # Issue #528: fail the build when frontend/index.html loads external (CDN)
+  # scripts/stylesheets without Subresource Integrity (SRI) attributes.
+  sri-check:
+    name: SRI Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify external assets use SRI
+        run: |
+          set -euo pipefail
+          INDEX_FILE="frontend/index.html"
+          if [ ! -f "$INDEX_FILE" ]; then
+            echo "Error: $INDEX_FILE not found"
+            exit 1
+          fi
+          # Strip HTML comments so commented-out tags are ignored.
+          content=$(perl -0777 -pe 's/<!--.*?-->//gs' "$INDEX_FILE")
+          # Extract every <script ...> and <link ...> tag.
+          tags=$(printf '%s' "$content" | grep -oiE '<(script|link)[^>]*>' || true)
+          if [ -z "$tags" ]; then
+            echo "No <script> or <link> tags found in $INDEX_FILE."
+            exit 0
+          fi
+          failed=0
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            # Only external http(s) resources are subject to SRI.
+            if ! printf '%s' "$tag" | grep -qiE '(src|href)[[:space:]]*=[[:space:]]*["'"'"']https?://'; then
+              continue
+            fi
+            if ! printf '%s' "$tag" | grep -qiE 'integrity[[:space:]]*=[[:space:]]*["'"'"'][^"'"'"']+["'"'"']'; then
+              echo "Error: external resource without SRI integrity attribute:"
+              echo "  $tag"
+              failed=1
+            fi
+            if ! printf '%s' "$tag" | grep -qiE 'crossorigin[[:space:]]*='; then
+              echo "Error: external resource without crossorigin attribute:"
+              echo "  $tag"
+              failed=1
+            fi
+          done <<< "$tags"
+          if [ "$failed" -ne 0 ]; then
+            echo "Error: external resources in $INDEX_FILE must include integrity and crossorigin attributes."
+            exit 1
+          fi
+          echo "All external resources in $INDEX_FILE use SRI."
 
   fmt:
     name: Formatting
@@ -574,6 +622,7 @@ jobs:
     needs:
       - secret-scan
       - env-check
+      - sri-check
       - fmt
       - lint
       - test
@@ -600,6 +649,7 @@ jobs:
           for job_result in \
             "Secrets Scan:${{ needs.secret-scan.result }}" \
             "Env Example Check:${{ needs.env-check.result }}" \
+            "SRI Check:${{ needs.sri-check.result }}" \
             "Formatting:${{ needs.fmt.result }}" \
             "Clippy:${{ needs.lint.result }}" \
             "Tests:${{ needs.test.result }}" \
