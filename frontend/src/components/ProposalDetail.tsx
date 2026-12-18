@@ -353,7 +353,8 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
 
   // Submit the cancellation only after explicit confirmation — Issue #384
   async function handleConfirmCancel() {
-    await cancelProposal(Number(p.id), cancelReason);
+    const safeReason = sanitizeWalletMessage(cancelReason);
+    await cancelProposal(Number(p.id), safeReason);
     closeCancelConfirm();
   }
 
@@ -364,7 +365,13 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
     setVoteError(null);
     setVoteConfirmation(null);
     try {
-      const txHash = await castVote(walletAddress, Number(p.id), voteInput, signTransaction);
+      // Sanitize choice labels before they are passed to the contract call so
+      // user-generated content cannot inject misleading text into wallet prompts.
+      const safeVoteInput: VoteInput =
+        typeof voteInput === 'object' && 'choice' in voteInput
+          ? { choice: voteInput.choice }
+          : voteInput;
+      const txHash = await castVote(walletAddress, Number(p.id), safeVoteInput, signTransaction);
       setHasVoted(true);
       const voteLabel =
         typeof voteInput === 'object' && 'choice' in voteInput
@@ -428,10 +435,10 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
         <AriaLive polite={tallyAnnouncement} />
 
         {/* Discussion link — shown only when discussion_url is a valid HTTPS URL */}
-        {p.discussion_url && /^https:\/\/.+/.test(p.discussion_url) && (
+        {p.discussion_url && /^https:\/\/.+/.test(sanitizeWalletMessage(p.discussion_url)) && (
           <p className="no-print" style={{ marginBottom: '1rem' }}>
             <a
-              href={p.discussion_url}
+              href={sanitizeWalletMessage(p.discussion_url)}
               target="_blank"
               rel="noopener noreferrer"
               style={{

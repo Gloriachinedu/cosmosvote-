@@ -8,6 +8,7 @@ import {
   nativeToScVal,
 } from '@stellar/stellar-sdk';
 import { config } from './config';
+import { sanitizeWalletMessage } from './utils';
 import type { Proposal, VoteRecord, TreasuryInfo, ProposalComment } from './types';
 
 const server = new SorobanRpc.Server(config.rpcUrl);
@@ -61,12 +62,46 @@ async function simulateCall(
   // Use a zero-sequence dummy account — valid for simulation only
   const dummyAccount = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN';
   const tx = buildTx(dummyAccount, contractId, method, args);
-  const result = (await server.simulateTransaction(
-    tx
-  )) as SorobanRpc.Api.SimulateTransactionSuccessResponse;
+  const rawResponse = await server.simulateTransaction(tx);
 
-  if (!result.result) throw new Error(`Simulation failed for ${method}`);
-  return scValToNative(result.result.retval);
+  // Validate the response shape before touching any fields. A malformed RPC
+  // response must never be dereferenced blindly or surfaced to the UI.
+  if (
+    rawResponse === null ||
+    typeof rawResponse !== 'object' ||
+    Array.isArray(rawResponse)
+  ) {
+    throw new SimulationError(
+      'Simulation failed',
+      rawResponse as SorobanRpc.Api.SimulateTransactionResponse,
+    );
+  }
+
+  const response = rawResponse as SorobanRpc.Api.SimulateTransactionResponse;
+
+  if (SorobanRpc.Api.isSimulationError(response)) {
+    throw new SimulationError('Simulation failed', response);
+  }
+
+  const result = (response as SorobanRpc.Api.SimulateTransactionSuccessResponse).result;
+  if (
+    result === null ||
+    typeof result !== 'object' ||
+    Array.isArray(result) ||
+    !('retval' in result) ||
+    result.retval === null ||
+    result.retval === undefined ||
+    !(result.retval instanceof xdr.ScVal)
+  ) {
+    throw new SimulationError('Simulation failed', response);
+  }
+
+  try {
+    return scValToNative(result.retval);
+  } catch {
+    // Never leak decoding internals to the UI.
+    throw new SimulationError('Simulation failed', response);
+  }
 }
 
 export async function checkRpcReachability(): Promise<void> {
@@ -243,7 +278,7 @@ export async function castVote(
         contract: config.governanceContractId,
         function: 'cast_vote',
         args: [
-          nativeToScVal(walletAddress, { type: 'address' }),
+          nativeToScVal(sanitizeWalletMessage(walletAddress), { type: 'address' }),
           nativeToScVal(BigInt(proposalId), { type: 'u64' }),
           encodeVoteArg(vote),
         ],
@@ -254,8 +289,17 @@ export async function castVote(
 
   // Simulate to get the resource fee and footprint, then assemble.
   const simResponse = await server.simulateTransaction(tx);
-  if (SorobanRpc.Api.isSimulationError(simResponse)) {
-    throw new SimulationError(`Simulation failed: ${simResponse.error}`, simResponse);
+  if (
+    simResponse === null ||
+    typeof simResponse !== 'object' ||
+    Array.isArray(simResponse) ||
+    SorobanRpc.Api.isSimulationError(simResponse)
+  ) {
+    // Keep raw details on the error instance for internal logging only.
+    throw new SimulationError(
+      'Simulation failed',
+      simResponse as SorobanRpc.Api.SimulateTransactionResponse,
+    );
   }
   const assembledTx = SorobanRpc.assembleTransaction(tx, simResponse).build();
 
@@ -268,7 +312,131 @@ export async function castVote(
   );
 
   if (submitResponse.status === 'ERROR') {
-    throw new Error(`Transaction submission failed: ${submitResponse.errorResult}`);
+    throw new Error('Transaction submission failed');
+  }
+
+  return submitResponse.hash;
+}
+
+/**
+ * Cancels a proposal. The cancellation reason is user-generated text and is
+ * sanitized before being encoded into the contract call.
+ */
+export async function cancelProposal(
+  walletAddress: string,
+  proposalId: number,
+  reason: string,
+  signTx: (xdr: string, networkPassphrase: string) => Promise<string>,
+): Promise<string> {
+  const accountData = await server.getAccount(walletAddress);
+  const account = new Account(walletAddress, accountData.sequenceNumber());
+
+  const tx = new TransactionBuilder(account, {
+    fee: '100',
+    networkPassphrase: config.networkPassphrase,
+  })
+    .addOperation(
+      Operation.invokeContractFunction({
+        contract: config.governanceContractId,
+        function: 'cancel_proposal',
+        args: [
+          nativeToScVal(sanitizeWalletMessage(walletAddress), { type: 'address' }),
+          nativeToScVal(BigInt(proposalId), { type: 'u64' }),
+          nativeToScVal(sanitizeWalletMessage(reason), { type: 'string' }),
+        ],
+      })
+    )
+    .setTimeout(30)
+    .build();
+
+  const simResponse = await server.simulateTransaction(tx);
+  if (
+    simResponse === null ||
+    typeof simResponse !== 'object' ||
+    Array.isArray(simResponse) ||
+    SorobanRpc.Api.isSimulationError(simResponse)
+  ) {
+    throw new SimulationError(
+      'Simulation failed',
+      simResponse as SorobanRpc.Api.SimulateTransactionResponse,
+    );
+  }
+  const assembledTx = SorobanRpc.assembleTransaction(tx, simResponse).build();
+
+  const signedXdr = await signTx(assembledTx.toXDR(), config.networkPassphrase);
+
+  const submitResponse = await server.sendTransaction(
+    TransactionBuilder.fromXDR(signedXdr, config.networkPassphrase)
+  );
+
+  if (submitResponse.status === 'ERROR') {
+    throw new Error('Transaction submission failed');
+  }
+
+  return submitResponse.hash;
+}
+
+/**
+ * Creates a proposal. All user-generated string fields (title, description,
+ * choice labels, discussion URL) are sanitized before encoding.
+ */
+export async function createProposal(
+  walletAddress: string,
+  title: string,
+  description: string,
+  choiceLabels: string[],
+  discussionUrl: string,
+  signTx: (xdr: string, networkPassphrase: string) => Promise<string>,
+): Promise<string> {
+  const accountData = await server.getAccount(walletAddress);
+  const account = new Account(walletAddress, accountData.sequenceNumber());
+
+  const sanitizedChoices = choiceLabels.map(label =>
+    nativeToScVal(sanitizeWalletMessage(label), { type: 'string' }),
+  );
+
+  const tx = new TransactionBuilder(account, {
+    fee: '100',
+    networkPassphrase: config.networkPassphrase,
+  })
+    .addOperation(
+      Operation.invokeContractFunction({
+        contract: config.governanceContractId,
+        function: 'create_proposal',
+        args: [
+          nativeToScVal(sanitizeWalletMessage(walletAddress), { type: 'address' }),
+          nativeToScVal(sanitizeWalletMessage(title), { type: 'string' }),
+          nativeToScVal(sanitizeWalletMessage(description), { type: 'string' }),
+          xdr.ScVal.scvVec(sanitizedChoices),
+          nativeToScVal(sanitizeWalletMessage(discussionUrl), { type: 'string' }),
+        ],
+      })
+    )
+    .setTimeout(30)
+    .build();
+
+  const simResponse = await server.simulateTransaction(tx);
+  if (
+    simResponse === null ||
+    typeof simResponse !== 'object' ||
+    Array.isArray(simResponse) ||
+    SorobanRpc.Api.isSimulationError(simResponse)
+  ) {
+    throw new SimulationError(
+      'Simulation failed',
+      simResponse as SorobanRpc.Api.SimulateTransactionResponse,
+    );
+  }
+  const assembledTx = SorobanRpc.assembleTransaction(tx, simResponse).build();
+
+  const signedXdr = await signTx(assembledTx.toXDR(), config.networkPassphrase);
+
+  const submitResponse = await server.sendTransaction(
+    TransactionBuilder.fromXDR(signedXdr, config.networkPassphrase)
+  );
+
+  if (submitResponse.status === 'ERROR') {
+    throw new Error('Transaction submission failed');
   }
 
   return submitResponse.hash;

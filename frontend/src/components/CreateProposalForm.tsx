@@ -298,6 +298,8 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
       // Sanitize all wallet-facing message fields to ASCII-safe characters only
       // before they are embedded in the transaction (and shown by the wallet).
+      // Field inventory: title, description, discussion_url (see
+      // docs/wallet-message-sanitization.md).
       const safeTitle = sanitizeWalletMessage(form.title.trim(), 128);
       const safeDescription = sanitizeWalletMessage(form.description.trim(), 1024);
       const safeDiscussionUrl = form.discussion_url.trim()

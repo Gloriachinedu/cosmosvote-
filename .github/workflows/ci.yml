@@ -564,6 +564,42 @@ jobs:
       - name: Run coverage (fail below threshold)
         run: npm run coverage
 
+  # Issue #504: visual regression tests for key frontend components
+  # (ProposalCard, ProposalDetail, Header). Baselines live in the repo and the
+  # per-component pixel-diff thresholds are configured in the visual test config.
+  frontend-visual:
+    name: Frontend Visual Regression
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+      - name: Run visual regression tests
+        # Fails the build when any component's pixel diff exceeds its configured
+        # threshold (see frontend/visual.config.* for per-component thresholds).
+        run: npm run test:visual
+      - name: Upload visual diff artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: visual-regression-diffs
+          path: |
+            frontend/test-results/
+            frontend/playwright-report/
+            frontend/visual-diffs/
+          if-no-files-found: warn
+          retention-days: 7
+
   # ─── Failure Notification ──────────────────────────────────────────────────
   # Sends a Slack/Discord alert when any CI job fails on main or develop.
   # Configure the webhook URL as a repository secret named CI_ALERT_WEBHOOK_URL.
@@ -589,6 +625,7 @@ jobs:
       - actionlint
       - frontend-i18n
       - frontend-coverage
+      - frontend-visual
     if: ${{ always() && github.event_name == 'push' && contains(fromJson('["main", "develop"]'), github.ref_name) }}
     env:
       CI_ALERT_WEBHOOK_URL: ${{ secrets.CI_ALERT_WEBHOOK_URL }}
@@ -614,7 +651,8 @@ jobs:
             "Contract Coverage:${{ needs.coverage.result }}" \
             "Lint GitHub Actions:${{ needs.actionlint.result }}" \
             "Frontend i18n Lint & Locale Sync:${{ needs.frontend-i18n.result }}" \
-            "Frontend Coverage:${{ needs.frontend-coverage.result }}"; do
+            "Frontend Coverage:${{ needs.frontend-coverage.result }}" \
+            "Frontend Visual Regression:${{ needs.frontend-visual.result }}"; do
             name="${job_result%%:*}"
             result="${job_result##*:}"
             if [[ "$result" == "failure" ]]; then
