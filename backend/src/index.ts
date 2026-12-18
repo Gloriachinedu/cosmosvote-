@@ -6,6 +6,9 @@ import { logger } from './logger';
 import { requestContext } from './requestContext';
 import helmet from 'helmet';
 import compression from 'compression';
+import swaggerUi from 'swagger-ui-express';
+import fs from 'fs';
+import path from 'path';
 
 // Validate env vars before anything else — fails fast with a clear message.
 const env = loadEnv();
@@ -73,6 +76,37 @@ const healthServer = createHealthServer(
   securityHeaders,
   compressionMiddleware,
 );
+
+// Serve Swagger UI for the OpenAPI spec in development mode only.
+// The docs route is intentionally disabled in production so the API surface
+// is not exposed publicly.
+if (env.NODE_ENV === 'development') {
+  const openApiSpecPath = path.resolve(
+    __dirname,
+    '../../docs/api/backend-openapi.yaml',
+  );
+  try {
+    const openApiSpec = fs.readFileSync(openApiSpecPath, 'utf8');
+    healthServer.use(
+      '/api-docs',
+      swaggerUi.serve,
+      swaggerUi.setup(undefined, {
+        swaggerOptions: { url: '/api-docs/openapi.yaml' },
+      }),
+    );
+    healthServer.get('/api-docs/openapi.yaml', (_req, res) => {
+      res.type('application/yaml').send(openApiSpec);
+    });
+    console.info(
+      `[cosmosvote-backend] Swagger UI available at /api-docs (spec: ${openApiSpecPath})`,
+    );
+  } catch (err) {
+    logger.warn(
+      { event: 'api_docs_unavailable', path: openApiSpecPath, err },
+      'failed to load OpenAPI spec; /api-docs will not be served',
+    );
+  }
+}
 const healthPort = env.HEALTH_PORT;
 healthServer.listen(healthPort, '0.0.0.0', () => {
   console.info(

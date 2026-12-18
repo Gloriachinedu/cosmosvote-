@@ -823,6 +823,8 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md). Quick checklist:
 - [Notification Service](./docs/notification-service.md)
 - [Notification Service Architecture & Sequence Diagrams](./docs/architecture-notification.md)
 - [Gas Budgeting Guide](./docs/gas-budgeting.md)
+- [Backend API Reference (OpenAPI 3.1)](./docs/api/backend-openapi.yaml) — machine-readable spec covering the health, faucet, subscriptions, and metrics endpoints
+- [API Documentation Index](./docs/api/) — Swagger UI is served at `/api-docs` when the backend runs in development mode
 
 ---
 

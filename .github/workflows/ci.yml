@@ -15,6 +15,9 @@ env:
 # Required status checks (configure these as branch protection rules for main/develop):
 #   - "Secrets Scan" (secret-scan)  — gitleaks over full git history; violations block merge (#488)
 #   - "Env Example Check" (env-check) — validates .env.example documentation; failures block merge (#489)
+#   - "Contract Coverage" (coverage) — cargo tarpaulin with 80% minimum threshold; violations block merge (#514)
+#   - "Frontend Coverage" (frontend-coverage) — vitest --coverage with 70% minimum threshold; violations block merge (#514)
+#   - "OpenAPI Spec Validation" (openapi-validate) — validates docs/api/backend-openapi.yaml; failures block merge (#515)
 jobs:
   # Issue #488: block PRs that commit secrets. fetch-depth: 0 scans the full git
   # history on first run; false positives are suppressed via .gitleaks.toml.
@@ -507,6 +510,14 @@ jobs:
         run: cargo install cargo-tarpaulin --locked
       - name: Generate coverage report
         run: cargo tarpaulin --out Xml --output-dir coverage/ --features testutils --exclude-files "*/test*" --fail-under 80
+      - name: Upload coverage report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-coverage-report
+          path: coverage/cobertura.xml
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
@@ -562,7 +573,34 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Run coverage (fail below threshold)
-        run: npm run coverage
+        # Thresholds (70%) are enforced via vitest.config.ts; violations fail the job.
+        run: npm run test:coverage
+      - name: Upload frontend coverage report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-coverage-report
+          path: frontend/coverage
+          if-no-files-found: warn
+          retention-days: 7
+
+  openapi-validate:
+    name: OpenAPI Spec Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Validate OpenAPI 3.1 spec
+        run: |
+          set -euo pipefail
+          SPEC="docs/api/backend-openapi.yaml"
+          if [ ! -f "$SPEC" ]; then
+            echo "Error: $SPEC not found"
+            exit 1
+          fi
+          npx --yes @redocly/cli@latest lint "$SPEC"
 
   # ─── Failure Notification ──────────────────────────────────────────────────
   # Sends a Slack/Discord alert when any CI job fails on main or develop.
@@ -589,6 +627,7 @@ jobs:
       - actionlint
       - frontend-i18n
       - frontend-coverage
+      - openapi-validate
     if: ${{ always() && github.event_name == 'push' && contains(fromJson('["main", "develop"]'), github.ref_name) }}
     env:
       CI_ALERT_WEBHOOK_URL: ${{ secrets.CI_ALERT_WEBHOOK_URL }}
@@ -614,7 +653,8 @@ jobs:
             "Contract Coverage:${{ needs.coverage.result }}" \
             "Lint GitHub Actions:${{ needs.actionlint.result }}" \
             "Frontend i18n Lint & Locale Sync:${{ needs.frontend-i18n.result }}" \
-            "Frontend Coverage:${{ needs.frontend-coverage.result }}"; do
+            "Frontend Coverage:${{ needs.frontend-coverage.result }}" \
+            "OpenAPI Spec Validation:${{ needs.openapi-validate.result }}"; do
             name="${job_result%%:*}"
             result="${job_result##*:}"
             if [[ "$result" == "failure" ]]; then
