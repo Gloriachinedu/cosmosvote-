@@ -19,8 +19,8 @@ export class KeeperService {
   private contract: Contract;
   private alertService: AlertService;
 
-  constructor(private config: KeeperConfig) {
-    this.server = new SorobanRpc.Server(config.rpcUrl);
+  constructor(private config: KeeperConfig, server?: SorobanRpc.Server) {
+    this.server = server ?? new SorobanRpc.Server(config.rpcUrl);
     this.sourceKeypair = Keypair.fromSecret(config.keeperSecretKey);
     this.contract = new Contract(config.governanceContractId);
     this.alertService = new AlertService(config.alerts);
@@ -43,9 +43,10 @@ export class KeeperService {
   }
 
   /**
-   * Poll for expired proposals and finalize them
+   * Poll for expired proposals and finalize them.
+   * Exposed publicly so it can be driven directly (e.g. from smoke tests).
    */
-  private async pollAndFinalize(): Promise<void> {
+  async pollAndFinalize(): Promise<void> {
     const timestamp = new Date();
     console.log(`[${timestamp.toISOString()}] Checking for expired proposals...`);
 
@@ -92,7 +93,7 @@ export class KeeperService {
   /**
    * Get all expired Active proposals
    */
-  private async getExpiredProposals(): Promise<Proposal[]> {
+  async getExpiredProposals(): Promise<Proposal[]> {
     try {
       // Get proposal count
       const countResult = await this.server.getContractData(
@@ -123,7 +124,7 @@ export class KeeperService {
   /**
    * Finalize a single proposal
    */
-  private async finalizeProposal(proposalId: bigint): Promise<FinalizationResult> {
+  async finalizeProposal(proposalId: bigint): Promise<FinalizationResult> {
     try {
       // Get account
       const account = await this.server.getAccount(this.sourceKeypair.publicKey());
