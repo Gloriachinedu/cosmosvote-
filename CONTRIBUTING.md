@@ -20,7 +20,7 @@ Be respectful, inclusive, and constructive. We follow the [Contributor Covenant]
 
 ### Reporting Bugs
 
-Open a GitHub Issue with:
+Open a GitHub Issue using the [bug report template](.github/ISSUE_TEMPLATE/bug_report.md). Include:
 - A clear title and description
 - Steps to reproduce
 - Expected vs actual behavior
@@ -28,7 +28,19 @@ Open a GitHub Issue with:
 
 ### Suggesting Features
 
-Open a GitHub Discussion or Issue tagged `enhancement`. Describe the use case and proposed API.
+Open a GitHub Discussion or Issue tagged `enhancement` using the [feature request template](.github/ISSUE_TEMPLATE/feature_request.md). Describe the use case and proposed API.
+
+### Writing Good Issue Reports
+
+Well-written issues are triaged and resolved much faster. Whether you are filing a bug or a feature request, please:
+
+- **Use a clear, specific title** — e.g. `Quorum bypassed on abstain-only votes` rather than `Bug in voting`.
+- **Provide steps to reproduce** — a minimal, numbered sequence of actions that reliably triggers the problem.
+- **State expected vs. actual behavior** — describe what you expected to happen and what actually happened, including any error messages or logs.
+- **Include environment info** — Rust version (`rustc --version`), OS and version, contract/package version or commit SHA, and any relevant network or tooling details.
+- **Attach supporting evidence** — screenshots, transaction hashes, or minimal code snippets where helpful.
+
+The templates in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) prompt for all of this information automatically.
 
 ### Submitting Code
 

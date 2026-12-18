@@ -198,6 +198,33 @@ describe('faucet endpoint', () => {
     expect(mint).not.toHaveBeenCalled();
   });
 
+  it('applies required security headers to successful and error responses', async () => {
+    const assertSecurityHeaders = (response: Response) => {
+      const hsts = response.headers.get('strict-transport-security') ?? '';
+      expect(hsts).toContain('max-age=31536000');
+      expect(hsts).toContain('includeSubDomains');
+      expect(response.headers.get('x-frame-options')).toBe('DENY');
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(response.headers.get('referrer-policy')).toBe('strict-origin');
+    };
+
+    const success = await fetch(`${baseUrl}/api/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: config.allowedOrigin },
+      body: JSON.stringify({ address: Keypair.random().publicKey() }),
+    });
+    expect(success.status).toBe(200);
+    assertSecurityHeaders(success);
+
+    const error = await fetch(`${baseUrl}/api/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://attacker.example' },
+      body: JSON.stringify({ address: Keypair.random().publicKey() }),
+    });
+    expect(error.status).toBe(403);
+    assertSecurityHeaders(error);
+  });
+
   it('handles 50 concurrent claims without SQLITE_BUSY errors', async () => {
     const addresses = Array.from({ length: 50 }, () => Keypair.random().publicKey());
 

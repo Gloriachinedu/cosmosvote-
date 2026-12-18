@@ -241,6 +241,50 @@ don't supply circular inputs to `get_delegated_weight`.
 
 ---
 
+## FAQ
+
+### Q: What happens to delegated votes if my delegate delegates to someone else?
+
+**A:** Multi-hop delegation is not supported. The contract stores a single delegation target per address, and `get_delegated_weight` accumulates weight only one level deep. If Bob (who holds Alice's delegation) tries to delegate to Carol, the call succeeds only if it does not create a direct cycle; Alice's delegation still points at Bob, and Alice's balance is never credited to Carol. If Carol is Alice, the call is rejected with `DelegationCycle` (error code 33). See `test_delegate_cycle_rejected` and `test_delegate_cycle_self` in `contracts/token/src/test.rs`.
+
+### Q: Does delegation affect my token balance or transfer my tokens?
+
+**A:** No. Delegation is a separate on-chain record; balances are unaffected and tokens stay in the owner's wallet. `delegate` and `undelegate` never move tokens. See `test_delegate_does_not_change_balance` in `contracts/token/src/test.rs`.
+
+### Q: What happens to my delegation if I transfer my tokens?
+
+**A:** The delegation record is unaffected by transfers. The record is keyed by owner address, not by balance, so it persists after a transfer. However, the weight credited to the delegate (via `get_delegated_weight`) reflects the delegator's *current* balance, so transferring tokens away reduces the weight the delegate can claim. See `test_delegation_persists_after_transfer` in `contracts/token/src/test.rs`.
+
+### Q: Can I still vote directly while I have an active delegation?
+
+**A:** No. If `voter` has an active delegation, `governance.cast_vote` returns `NoVotingPower`. You must call `undelegate` before voting directly. See `test_delegator_cannot_vote` in `contracts/governance/src/test.rs`.
+
+### Q: How do I change my delegate to a different address?
+
+**A:** You must call `undelegate` first, then `delegate` to the new address. A second `delegate` call while a delegation is active returns `AlreadyDelegating` (error code 31). See `test_delegate_already_delegating` and `test_change_delegate_requires_undelegate` in `contracts/token/src/test.rs`.
+
+### Q: Can I delegate to an address that has zero balance?
+
+**A:** Yes. Delegation succeeds even if the delegate holds zero tokens. The delegator's voting power is silenced, but the delegate's on-chain weight remains zero until they acquire tokens. See `test_delegate_zero_balance` in `contracts/token/src/test.rs`.
+
+### Q: Does delegation survive proposal creation? Can I vote on a proposal created before I undelegated?
+
+**A:** `cast_vote` reads the delegation state **at vote time**. If you delegated before a proposal was created, you cannot vote on that proposal while the delegation is active; undelegating restores your voting power for future votes. See `test_undelegate_restores_voting_power` in `contracts/governance/src/test.rs`.
+
+### Q: When does undelegation take effect relative to voting?
+
+**A:** Immediately. Once `undelegate` succeeds, `get_delegation` returns `None` and the owner can vote directly on subsequent `cast_vote` calls. Any vote already cast by the delegate is not retroactively changed. See `test_undelegate_restores_voting_power` in `contracts/governance/src/test.rs`.
+
+### Q: How does cycle detection work?
+
+**A:** `delegate()` checks only the immediate reverse link: if A delegates to B, a subsequent attempt by B to delegate back to A returns `DelegationCycle` (error code 33). Self-delegation (A→A) returns `CannotDelegateSelf` (error code 30). Multi-hop cycles (A→B→C→A) are not detected on-chain because the contract does not walk the full delegation graph; off-chain callers building delegator lists must avoid circular inputs to `get_delegated_weight`. See `test_delegate_cycle_rejected` and `test_delegate_cycle_self` in `contracts/token/src/test.rs`.
+
+### Q: What happens if I call `undelegate` when I am not delegating?
+
+**A:** The call fails cleanly with `NotDelegating` (error code 32). See `test_undelegate_not_delegating` in `contracts/token/src/test.rs`.
+
+---
+
 ## See Also
 
 - [docs/api/token.md](./api/token.md) — Full token contract API reference including `delegate`, `undelegate`, `get_delegation`, `get_delegated_weight`
