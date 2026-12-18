@@ -564,6 +564,40 @@ jobs:
       - name: Run coverage (fail below threshold)
         run: npm run coverage
 
+  # Issue #511: automated axe-core accessibility audit (WCAG 2.1 AA) on key
+  # frontend pages: proposal list, proposal detail modal, create proposal form.
+  # Any violation fails the build and is printed in the CI logs.
+  frontend-a11y:
+    name: Frontend Accessibility Audit (axe-core)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run axe-core accessibility audit (WCAG 2.1 AA)
+        # Fails the job when any WCAG 2.1 AA violation is detected; the test
+        # reporter prints each violation (rule id, impact, target, help) to the
+        # CI logs for triage.
+        run: npm run a11y
+      - name: Upload accessibility audit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: a11y-report
+          path: |
+            frontend/a11y-report.json
+            frontend/a11y-report.html
+          if-no-files-found: ignore
+          retention-days: 7
+
   # ─── Failure Notification ──────────────────────────────────────────────────
   # Sends a Slack/Discord alert when any CI job fails on main or develop.
   # Configure the webhook URL as a repository secret named CI_ALERT_WEBHOOK_URL.
@@ -589,6 +623,7 @@ jobs:
       - actionlint
       - frontend-i18n
       - frontend-coverage
+      - frontend-a11y
     if: ${{ always() && github.event_name == 'push' && contains(fromJson('["main", "develop"]'), github.ref_name) }}
     env:
       CI_ALERT_WEBHOOK_URL: ${{ secrets.CI_ALERT_WEBHOOK_URL }}
@@ -614,7 +649,8 @@ jobs:
             "Contract Coverage:${{ needs.coverage.result }}" \
             "Lint GitHub Actions:${{ needs.actionlint.result }}" \
             "Frontend i18n Lint & Locale Sync:${{ needs.frontend-i18n.result }}" \
-            "Frontend Coverage:${{ needs.frontend-coverage.result }}"; do
+            "Frontend Coverage:${{ needs.frontend-coverage.result }}" \
+            "Frontend Accessibility Audit (axe-core):${{ needs.frontend-a11y.result }}"; do
             name="${job_result%%:*}"
             result="${job_result##*:}"
             if [[ "$result" == "failure" ]]; then

@@ -7,7 +7,7 @@ all: build
 build:
 	cargo build --release --target wasm32-unknown-unknown
 
-## Run all unit and property-based tests
+## Run all unit and property-based tests (includes token prop_tests.rs invariants)
 test:
 	cargo test --all --features testutils
 
