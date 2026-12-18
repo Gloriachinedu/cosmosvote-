@@ -21,6 +21,8 @@ interface HeaderProps {
   tokenBalance: bigint | null;
   /** Token decimal places */
   decimals: number;
+  /** Whether the token balance is still loading */
+  balanceLoading?: boolean;
   /** Called when the user requests wallet connect */
   onConnect: () => void;
   /** Called when the user disconnects the wallet */
@@ -44,6 +46,7 @@ export function Header({
   walletAddress,
   tokenBalance,
   decimals,
+  balanceLoading = false,
   onConnect,
   onDisconnect,
   theme,
@@ -153,10 +156,19 @@ export function Header({
             >
               {showFullAddress ? walletAddress : maskAddress(walletAddress)}
             </button>
-            {tokenBalance !== null && (
-              <span className={styles.balance}>
-                {formatTokenAmount(tokenBalance, decimals)}
-              </span>
+            {balanceLoading ? (
+              <span
+                className={styles.balanceSkeleton}
+                role="status"
+                aria-busy="true"
+                aria-label={t('header.loadingBalance')}
+              />
+            ) : (
+              tokenBalance !== null && (
+                <span className={styles.balance}>
+                  {formatTokenAmount(tokenBalance, decimals)}
+                </span>
+              )
             )}
             <button
               onClick={onDisconnect}
@@ -219,10 +231,19 @@ export function Header({
               <span className={styles.mobileAddress}>
                 {maskAddress(walletAddress)}
               </span>
-              {tokenBalance !== null && (
-                <span className={styles.balance}>
-                  {formatTokenAmount(tokenBalance, decimals)}
-                </span>
+              {balanceLoading ? (
+                <span
+                  className={styles.balanceSkeleton}
+                  role="status"
+                  aria-busy="true"
+                  aria-label={t('header.loadingBalance')}
+                />
+              ) : (
+                tokenBalance !== null && (
+                  <span className={styles.balance}>
+                    {formatTokenAmount(tokenBalance, decimals)}
+                  </span>
+                )
               )}
               <button
                 onClick={() => { onDisconnect(); setMenuOpen(false); }}

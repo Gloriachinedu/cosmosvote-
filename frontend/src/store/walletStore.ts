@@ -80,16 +80,18 @@ export const useWalletStore = create<WalletState>((set, get) => ({
   },
 
   refreshBalance: async () => {
-    const { walletAddress } = get();
+    const { walletAddress, tokenBalance } = get();
     if (!walletAddress) return;
-    set({ balanceLoading: true });
+    // Only show the loading skeleton during the initial fetch (no balance yet).
+    const isInitialFetch = tokenBalance === null;
+    if (isInitialFetch) set({ balanceLoading: true });
     try {
       const tokenBalance = await fetchTokenBalance(walletAddress);
       set({ tokenBalance });
     } catch {
       set({ tokenBalance: null });
     } finally {
-      set({ balanceLoading: false });
+      if (isInitialFetch) set({ balanceLoading: false });
     }
   },
 

@@ -33,6 +33,47 @@ describe('Header', () => {
     expect(screen.getByText(/Disconnect/i)).toBeInTheDocument();
   });
 
+  describe('Token balance display (Issue #546)', () => {
+    it('renders the formatted balance with token symbol when tokenBalance is provided', () => {
+      render(<Header
+        {...defaultProps}
+        walletAddress="GABC1234567890ABCDEF1234567890ABCDEF"
+        tokenBalance={10000000n}
+      />);
+      expect(screen.getAllByText(/1\.00 CVT/i).length).toBeGreaterThan(0);
+    });
+
+    it('renders a loading skeleton when balanceLoading is true', () => {
+      render(<Header
+        {...defaultProps}
+        walletAddress="GABC1234567890ABCDEF1234567890ABCDEF"
+        tokenBalance={null}
+        balanceLoading
+      />);
+      expect(screen.getAllByTestId(/balance-skeleton/i).length).toBeGreaterThan(0);
+    });
+
+    it('renders the balance in both desktop and mobile wallet sections', () => {
+      render(<Header
+        {...defaultProps}
+        walletAddress="GABC1234567890ABCDEF1234567890ABCDEF"
+        tokenBalance={10000000n}
+      />);
+      const hamburger = screen.getByLabelText(/Open menu/i);
+      fireEvent.click(hamburger);
+      expect(screen.getAllByText(/1\.00 CVT/i).length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('does not render a balance when tokenBalance is null and not loading', () => {
+      render(<Header
+        {...defaultProps}
+        walletAddress="GABC1234567890ABCDEF1234567890ABCDEF"
+        tokenBalance={null}
+      />);
+      expect(screen.queryByText(/CVT/i)).not.toBeInTheDocument();
+    });
+  });
+
   it('calls onConnect when connect button is clicked', () => {
     const onConnect = vi.fn();
     render(<Header {...defaultProps} onConnect={onConnect} />);

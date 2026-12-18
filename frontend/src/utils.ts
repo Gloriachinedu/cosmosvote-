@@ -36,7 +36,8 @@ export function formatTokenAmount(
     formatted = `${intPart}.${fracPart}`;
   }
 
-  return `${negative ? '-' : ''}${formatted} ${symbol}`;
+  const sign = negative && formatted !== '0.00' && formatted !== '0' ? '-' : '';
+  return `${sign}${formatted} ${symbol}`;
 }
 
 /**
