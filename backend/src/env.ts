@@ -65,6 +65,16 @@ const envSchema = z.object({
       'HORIZON_MAX_RETRIES must be a positive integer',
     ),
 
+  // ── Rate limiting ─────────────────────────────────────────────────────────
+  SUBSCRIPTION_RATE_LIMIT_PER_HOUR: z
+    .string()
+    .optional()
+    .transform((v) => (v ? Number(v) : 10))
+    .refine(
+      (n) => Number.isInteger(n) && n > 0,
+      'SUBSCRIPTION_RATE_LIMIT_PER_HOUR must be a positive integer',
+    ),
+
   // ── Health server ─────────────────────────────────────────────────────────
   HEALTH_PORT: z
     .string()
