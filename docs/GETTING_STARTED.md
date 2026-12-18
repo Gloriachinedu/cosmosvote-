@@ -25,6 +25,8 @@ rustup target add wasm32-unknown-unknown
 make build
 ```
 
+> **Hit an error?** See the [Troubleshooting Guide](./troubleshooting.md) for fixes to common setup problems such as a missing `wasm32-unknown-unknown` target, Stellar CLI not found or version mismatch, Docker port conflicts, and RPC connection refused.
+
 ## Step 2 — Run Tests
 
 ```bash
@@ -150,6 +152,8 @@ npm run dev
 
 ## Known Issues & Workarounds
 
+For a fuller list of common local development errors and their solutions, see the [Troubleshooting Guide](./troubleshooting.md).
+
 | Symptom | Cause | Workaround |
 |---------|-------|------------|
 | `error: package requires rustc 1.75 or newer` but `rustc --version` shows an older version | Homebrew Rust shadowing rustup | `brew uninstall rust`, `source "$HOME/.cargo/env"`, confirm `which rustc` points to `~/.cargo/bin/rustc` |
@@ -173,6 +177,7 @@ Each platform must be verified by a developer before this guide is considered cu
 
 ## Related Documentation
 
+- [Troubleshooting Guide](./troubleshooting.md)
 - [Docker Compose setup](./docker-compose.md)
 - [Local deployment](./local-deployment.md)
 - [Local node testing](./local-node-testing.md)

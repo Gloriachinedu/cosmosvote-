@@ -15,6 +15,7 @@ env:
 # Required status checks (configure these as branch protection rules for main/develop):
 #   - "Secrets Scan" (secret-scan)  — gitleaks over full git history; violations block merge (#488)
 #   - "Env Example Check" (env-check) — validates .env.example documentation; failures block merge (#489)
+#   - "Changelog Lint" (changelog-lint) — validates CHANGELOG.md against Keep a Changelog 1.0.0; failures block merge (#517)
 jobs:
   # Issue #488: block PRs that commit secrets. fetch-depth: 0 scans the full git
   # history on first run; false positives are suppressed via .gitleaks.toml.
@@ -39,6 +40,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Validate .env.example documentation
         run: bash scripts/check_env_example.sh
+
+  # Issue #517: enforce Keep a Changelog 1.0.0 format in CHANGELOG.md.
+  changelog-lint:
+    name: Changelog Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Validate CHANGELOG.md format
+        run: bash scripts/check_changelog.sh CHANGELOG.md
 
   fmt:
     name: Formatting
@@ -574,6 +584,7 @@ jobs:
     needs:
       - secret-scan
       - env-check
+      - changelog-lint
       - fmt
       - lint
       - test
@@ -600,6 +611,7 @@ jobs:
           for job_result in \
             "Secrets Scan:${{ needs.secret-scan.result }}" \
             "Env Example Check:${{ needs.env-check.result }}" \
+            "Changelog Lint:${{ needs.changelog-lint.result }}" \
             "Formatting:${{ needs.fmt.result }}" \
             "Clippy:${{ needs.lint.result }}" \
             "Tests:${{ needs.test.result }}" \

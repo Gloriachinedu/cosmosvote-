@@ -118,6 +118,70 @@ Open a GitHub Discussion or Issue tagged `enhancement`. Describe the use case an
 - [ ] Documentation updated if public API changed
 - [ ] CHANGELOG.md updated under `[Unreleased]`
 
+## Changelog
+
+`CHANGELOG.md` follows the [Keep a Changelog 1.0.0](https://keepachangelog.com/en/1.0.0/) format and adheres to [Semantic Versioning](https://semver.org/). Every user-facing change must be recorded so the changelog can be parsed programmatically and used to generate release notes.
+
+### Adding an entry
+
+Add your entry under the `## [Unreleased]` heading, inside the category that best describes the change. Do **not** create a new version heading — maintainers do that at release time.
+
+```markdown
+## [Unreleased]
+
+### Added
+- Proposal delegation support (#42)
+
+### Fixed
+- Prevent quorum bypass on abstain-only votes (#57)
+```
+
+### Allowed categories
+
+Only the following Keep a Changelog categories may be used, in this order:
+
+| Category | Use for |
+|----------|---------|
+| `Added` | New features, APIs, or capabilities |
+| `Changed` | Changes to existing functionality or behavior |
+| `Deprecated` | Features that will be removed in an upcoming release |
+| `Removed` | Features removed in this release |
+| `Fixed` | Bug fixes |
+| `Security` | Vulnerability fixes or security-related hardening |
+
+### Entry line format
+
+Each entry is a single bullet line in the form:
+
+```
+- <Short imperative description> (#<PR number>)
+```
+
+- Start with `- ` (a hyphen and a single space).
+- Use the imperative mood and no trailing period: "Add proposal delegation support", not "Added proposal delegation support."
+- Always end the line with the PR number in parentheses: `(#123)`.
+- Keep the description on one line; put longer explanations in the PR description instead.
+
+### Mapping Conventional Commit types to categories
+
+| Commit type | Changelog category |
+|-------------|--------------------|
+| `feat` | `Added` |
+| `fix` | `Fixed` |
+| `perf` | `Changed` |
+| `refactor` | `Changed` |
+| `docs` | `Changed` (only if user-facing) |
+| `chore`, `ci`, `test` | Usually omitted unless user-facing |
+
+### Validation and automation
+
+- **CI validation:** Every PR runs a changelog lint step (`changelog-lint` or equivalent) that verifies `CHANGELOG.md` follows the Keep a Changelog structure — valid version headings, allowed category names, and well-formed entry lines with PR numbers. A malformed changelog fails CI and blocks merge.
+- **Draft entry generation:** A helper script (`scripts/changelog-draft.sh`) generates a draft `[Unreleased]` entry from merged PRs since the last release, grouped into the categories above based on PR titles. Run it locally to seed your entry, then review and edit the result before committing:
+
+  ```bash
+  ./scripts/changelog-draft.sh
+  ```
+
 ## Branch Protection Rules
 
 The `main` branch is protected. Direct pushes to `main` are disabled. To merge changes into `main`, the following rules are enforced:
