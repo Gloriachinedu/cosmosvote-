@@ -74,6 +74,58 @@
   transition: width 0.3s;
 }
 
+/* ── Quorum progress bar ── */
+.quorum {
+  margin: var(--space-2) 0;
+  min-width: 0;
+}
+
+.quorumTrack {
+  position: relative;
+  background: var(--color-border);
+  border-radius: var(--radius-sm);
+  height: 8px;
+  overflow: hidden;
+}
+
+.quorumFill {
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary, #2563eb);
+  transition: width 0.3s;
+}
+
+.quorumFillMet {
+  background: var(--color-success, #16a34a);
+}
+
+.quorumMetIndicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: var(--space-1);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--color-success, #16a34a);
+  white-space: nowrap;
+}
+
+.quorumLabel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  word-break: break-word;
+}
+
+.quorumLabelMet {
+  color: var(--color-success, #16a34a);
+  font-weight: 600;
+}
+
 .voteCounts {
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
@@ -100,6 +152,28 @@
   white-space: nowrap;
   min-width: 0;
   cursor: help;
+}
+
+.proposerLink {
+  font-family: monospace;
+  font-size: var(--font-size-sm);
+  color: var(--color-primary, #2563eb);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  transition: color var(--transition-fast), text-decoration var(--transition-fast);
+}
+
+.proposerLink:hover {
+  text-decoration: underline;
+}
+
+.proposerLink:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.3);
 }
 
 .copyAddressBtn {
@@ -154,6 +228,18 @@
     font-size: 0.7rem;
   }
 
+  .proposerLink {
+    font-size: 0.7rem;
+  }
+
+  .quorumTrack {
+    height: 10px;
+  }
+
+  .quorumLabel {
+    font-size: 0.65rem;
+  }
+
   .copyAddressBtn {
     padding: 1px;
   }
@@ -196,6 +282,23 @@
 
   .progressTrack {
     height: 10px;
+  }
+
+  .quorumTrack {
+    height: 12px;
+  }
+
+  .quorumLabel {
+    font-size: 0.6rem;
+    gap: 2px;
+  }
+
+  .quorumMetIndicator {
+    font-size: 0.6rem;
+  }
+
+  .proposerLink {
+    font-size: 0.65rem;
   }
 
   .voteCounts {

@@ -162,6 +162,7 @@ export function ProposalCard({ proposal: p, decimals, onClick }: Props) {
   const { t } = useI18n();
   const color = STATE_COLORS[p.state];
   const pct = quorumPct(p);
+  const quorumMet = p.quorum > 0n && totalVotes(p) >= p.quorum;
 
   // Controls the 2-second copy-confirmation toast
   const [copied, setCopied] = useState(false);
@@ -293,15 +294,27 @@ export function ProposalCard({ proposal: p, decimals, onClick }: Props) {
         </div>
       </div>
 
-      {/* Proposer address row — Issue #390 */}
+      {/* Proposer address row — Issue #390 / #542 */}
       <div className={styles.addressRow}>
-        <span
+        <a
+          href={`/proposer/${p.proposer}`}
           className={styles.address}
           title={p.proposer}
-          aria-label={`Proposer address: ${p.proposer}`}
+          aria-label={`View all proposals by proposer ${p.proposer}`}
+          onClick={e => {
+            // Navigate in-app to the proposer profile page instead of the explorer
+            e.stopPropagation();
+            e.preventDefault();
+            window.history.pushState({}, '', `/proposer/${p.proposer}`);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }}
+          onKeyDown={e => {
+            // Prevent card activation when pressing Enter/Space on this link
+            e.stopPropagation();
+          }}
         >
           {maskAddress(p.proposer)}
-        </span>
+        </a>
         <CopyButton
           text={p.proposer}
           label={`Copy proposer address ${p.proposer}`}
@@ -332,11 +345,23 @@ export function ProposalCard({ proposal: p, decimals, onClick }: Props) {
         {' '}· {t('proposal.quorum', { amount: formatTokenAmount(p.quorum, decimals) })}
       </div>
 
-      {/* Quorum progress bar */}
-      <div style={{ background: 'var(--border-color)', borderRadius: 4, height: 6 }}>
+      {/* Quorum progress bar — Issue #544 */}
+      <div
+        role="progressbar"
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={t('proposal.quorumProgress', { pct })}
+        style={{
+          background: 'var(--border-color)',
+          borderRadius: 4,
+          height: 6,
+          overflow: 'hidden',
+        }}
+      >
         <div
           style={{
-            background: color,
+            background: quorumMet ? 'var(--color-state-passed, #16a34a)' : color,
             width: `${pct}%`,
             height: '100%',
             borderRadius: 4,
@@ -345,7 +370,15 @@ export function ProposalCard({ proposal: p, decimals, onClick }: Props) {
         />
       </div>
       <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 2 }}>
-        {t('proposal.quorumProgress', { pct })} · ✅ {formatTokenAmount(p.votes_yes, decimals)} · ❌{' '}
+        {t('proposal.quorumProgress', { pct })}
+        {quorumMet && (
+          <span
+            style={{ color: 'var(--color-state-passed, #16a34a)', fontWeight: 600, marginLeft: 4 }}
+          >
+            ✓ {t('proposal.quorumMet', { defaultValue: 'Quorum met' })}
+          </span>
+        )}
+        {' '}· ✅ {formatTokenAmount(p.votes_yes, decimals)} · ❌{' '}
         {formatTokenAmount(p.votes_no, decimals)} · ⬜ {formatTokenAmount(p.votes_abstain, decimals)}
       </div>
     </article>

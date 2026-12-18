@@ -24,6 +24,8 @@ import './responsive.css';
 // they are only fetched when the user actually visits the relevant tab.
 const GovernanceAnalytics = lazy(() => import('./components/GovernanceAnalytics'));
 const DelegationPanel = lazy(() => import('./components/DelegationPanel'));
+const ProposerProfile = lazy(() => import('./components/ProposerProfile'));
+const TimelineView = lazy(() => import('./components/TimelineView'));
 
 const ALL_STATES: ProposalState[] = ['Active', 'Passed', 'Rejected', 'Executed', 'Cancelled'];
 const PAGE_SIZE = 10;
@@ -32,6 +34,7 @@ const PAGE_SIZE = 10;
 const ADMIN_ADDRESS = import.meta.env.VITE_ADMIN_ADDRESS ?? null;
 
 type AppTab = 'proposals' | 'dashboard' | 'treasury';
+type ProposalLayout = 'grid' | 'timeline';
 
 // Parse a proposal id from `/?proposal=<id>` or `/proposals/<id>` (Issue #394)
 function parseProposalIdFromUrl(): string | null {
@@ -39,6 +42,12 @@ function parseProposalIdFromUrl(): string | null {
   const fromQuery = sp.get('proposal');
   if (fromQuery) return fromQuery;
   const match = window.location.pathname.match(/^\/proposals\/([^/]+)\/?$/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+// Parse a proposer address from `/proposer/:address` (Issue #542)
+function parseProposerAddressFromUrl(): string | null {
+  const match = window.location.pathname.match(/^\/proposer\/([^/]+)\/?$/);
   return match ? decodeURIComponent(match[1]) : null;
 }
 
@@ -96,6 +105,8 @@ export default function App() {
       setPage(Number(sp.get('page') ?? 1) || 1);
       // Deep-link: browser back closes the modal / restores the list
       setProposalIdParam(parseProposalIdFromUrl());
+      // Deep-link: browser back restores/clears the proposer profile view
+      setProposerAddress(parseProposerAddressFromUrl());
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -105,6 +116,10 @@ export default function App() {
   const [selected, setSelected] = useState<Proposal | null>(null);
   // Deep-link (Issue #394): id parsed from URL, plus not-found flag
   const [proposalIdParam, setProposalIdParam] = useState<string | null>(() => parseProposalIdFromUrl());
+  // Deep-link (Issue #542): proposer address parsed from `/proposer/:address`
+  const [proposerAddress, setProposerAddress] = useState<string | null>(() => parseProposerAddressFromUrl());
+  // Layout toggle for the proposal listing (Issue #547)
+  const [layout, setLayout] = useState<ProposalLayout>('grid');
   const [proposalNotFound, setProposalNotFound] = useState(false);
   const [rpcWarning, setRpcWarning] = useState<string | null>(null);
   const [showFullAddress, setShowFullAddress] = useState(false);
@@ -169,6 +184,18 @@ export default function App() {
       setProposalNotFound(true);
     }
   }, [loading, proposals, proposalIdParam]);
+
+  // Open the proposer profile page and push a deep-link history entry (Issue #542)
+  const openProposer = (address: string) => {
+    setProposerAddress(address);
+    window.history.pushState(null, '', `/proposer/${encodeURIComponent(address)}`);
+  };
+
+  // Leave the proposer profile page (Issue #542)
+  const closeProposer = () => {
+    setProposerAddress(null);
+    window.history.pushState(null, '', '/');
+  };
 
   // Open the detail modal and push a deep-link history entry (Issue #394)
   const openProposal = (proposal: Proposal) => {
@@ -295,6 +322,11 @@ export default function App() {
     refreshBalance().catch(() => {});
   };
 
+  // Refresh proposals (used by analytics refresh + participation score, Issue #543)
+  const refreshProposals = () => {
+    fetchAllProposals().then(setProposals).catch(() => {});
+  };
+
   // Simulate loading state transitions for dashboard and treasury tabs.
   // In production these would drive real fetch calls (e.g. fetchVoteHistory,
   // fetchTreasuryBalance). The skeleton is shown while loadingDashboard /
@@ -399,7 +431,26 @@ export default function App() {
       <ErrorBoundary>
         <main style={{ maxWidth: 900, margin: '0 auto', padding: '2rem 1rem' }}>
 
+          {/* ── Proposer profile page (Issue #542) ── */}
+          {proposerAddress && (
+            <Suspense fallback={<ProposalSkeleton />}>
+              <ProposerProfile
+                address={proposerAddress}
+                proposals={proposals}
+                decimals={decimals}
+                loading={loading}
+                onBack={closeProposer}
+                onOpenProposal={(p) => {
+                  scrollPositionRef.current = window.scrollY;
+                  openProposal(p);
+                }}
+              />
+            </Suspense>
+          )}
+
           {/* ── Tab navigation ── */}
+          {!proposerAddress && (
+          <>
           <nav
             aria-label={t('app.nav.sections')}
             style={{ display: 'flex', gap: '0.25rem', marginBottom: '1.5rem', borderBottom: '2px solid var(--border-color, #e2e8f0)' }}
@@ -445,6 +496,7 @@ export default function App() {
                   votedMap={votedMap}
                   onCreateProposal={() => setActiveTab('proposals')}
                   onDisconnect={disconnect}
+                  onRefreshProposals={refreshProposals}
                 />
                 </ErrorBoundary>
               )
@@ -485,6 +537,28 @@ export default function App() {
               <option value="All">{t('app.filter.allStates')}</option>
               {ALL_STATES.map(s => <option key={s} value={s}>{t(`proposal.state.${s}`)}</option>)}
             </select>
+            {/* Grid / timeline layout toggle (Issue #547) */}
+            <div role="group" aria-label="Proposal layout" style={{ display: 'flex', border: '1px solid var(--input-border)', borderRadius: 6, overflow: 'hidden' }}>
+              {(['grid', 'timeline'] as ProposalLayout[]).map(mode => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={layout === mode}
+                  onClick={() => setLayout(mode)}
+                  style={{
+                    background: layout === mode ? '#2563eb' : 'var(--bg-input)',
+                    color: layout === mode ? '#fff' : 'var(--text-primary)',
+                    border: 'none',
+                    padding: '0.5rem 0.75rem',
+                    cursor: 'pointer',
+                    fontSize: '0.8rem',
+                    fontWeight: layout === mode ? 700 : 400,
+                  }}
+                >
+                  {mode === 'grid' ? '▦ Grid' : '▤ Timeline'}
+                </button>
+              ))}
+            </div>
           </div>
 
           {rpcWarning && (
@@ -510,67 +584,74 @@ export default function App() {
 
           {error && <p style={{ textAlign: 'center', color: '#dc2626', marginBottom: '1rem' }}>{t('app.error.prefix')} {error}</p>}
 
-          <div style={{ display: 'grid', gap: '1rem' }}>
-            {loading && (
-              <>
-                {progress && (
-                  <p style={{ textAlign: 'center', color: '#64748b', fontSize: '0.875rem' }}>
-                    {t('app.loading.proposals', { loaded: progress.loaded, total: progress.total })}
-                  </p>
-                )}
-                <ProposalSkeleton />
-                <ProposalSkeleton />
-                <ProposalSkeleton />
-              </>
-            )}
-            {!loading && !error && filtered.length === 0 && (
-              <p style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{t('app.empty.noProposals')}</p>
-            )}
-            {!loading && pagedProposals.map(p => (
-              <ProposalCard
-                key={String(p.id)}
-                proposal={p}
+          {loading && (
+            <div style={{ display: 'grid', gap: '1rem' }}>
+              {progress && (
+                <p style={{ textAlign: 'center', color: '#64748b', fontSize: '0.875rem' }}>
+                  {t('app.loading.proposals', { loaded: progress.loaded, total: progress.total })}
+                </p>
+              )}
+              <ProposalSkeleton />
+              <ProposalSkeleton />
+              <ProposalSkeleton />
+            </div>
+          )}
+          {!loading && !error && filtered.length === 0 && (
+            <p style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{t('app.empty.noProposals')}</p>
+          )}
+          {!loading && filtered.length > 0 && layout === 'timeline' && (
+            <Suspense fallback={<ProposalSkeleton />}>
+              <TimelineView
+                proposals={filtered}
                 decimals={decimals}
-                onClick={(e) => {
-                  triggerRef.current = e?.currentTarget as HTMLElement ?? null;
-                  // Preserve scroll position so it can be restored when detail closes
+                onSelect={(p) => {
                   scrollPositionRef.current = window.scrollY;
                   openProposal(p);
                 }}
-              >
-                {virtualizer.getVirtualItems().map(virtualRow => {
-                  const p = pagedProposals[virtualRow.index];
-                  return (
-                    <div
-                      key={String(p.id)}
-                      ref={virtualizer.measureElement}
-                      data-index={virtualRow.index}
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '100%',
-                        transform: `translateY(${virtualRow.start}px)`,
-                        paddingBottom: '1rem',
+              />
+            </Suspense>
+          )}
+          {!loading && filtered.length > 0 && layout === 'grid' && (
+            <div
+              ref={listRef}
+              onScroll={handleListScroll}
+              onKeyDown={handleListKeyDown}
+              style={{ position: 'relative', height: `${virtualizer.getTotalSize()}px`, overflowY: 'auto' }}
+            >
+              {virtualizer.getVirtualItems().map(virtualRow => {
+                const p = pagedProposals[virtualRow.index];
+                if (!p) return null;
+                return (
+                  <div
+                    key={String(p.id)}
+                    ref={virtualizer.measureElement}
+                    data-index={virtualRow.index}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      transform: `translateY(${virtualRow.start}px)`,
+                      paddingBottom: '1rem',
+                    }}
+                  >
+                    <ProposalCard
+                      proposal={p}
+                      decimals={decimals}
+                      data-proposal-card
+                      data-virtual-index={virtualRow.index}
+                      onClick={(e) => {
+                        triggerRef.current = e?.currentTarget as HTMLElement ?? null;
+                        // Preserve scroll position so it can be restored when detail closes
+                        scrollPositionRef.current = listRef.current?.scrollTop ?? 0;
+                        setProposalScrollOffset(scrollPositionRef.current);
+                        openProposal(p);
                       }}
-                    >
-                      <ProposalCard
-                        proposal={p}
-                        decimals={decimals}
-                        data-proposal-card
-                        data-virtual-index={virtualRow.index}
-                        onClick={(e) => {
-                          triggerRef.current = e?.currentTarget as HTMLElement ?? null;
-                          // Preserve scroll position so it can be restored when detail closes
-                          scrollPositionRef.current = listRef.current?.scrollTop ?? 0;
-                          setProposalScrollOffset(scrollPositionRef.current);
-                          setSelected(p);
-                        }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
+                      onProposerClick={openProposer}
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -593,11 +674,11 @@ export default function App() {
               proposals={proposals}
               decimals={decimals}
               votedMap={votedMapBigInt}
-              onRefresh={() =>
-                fetchAllProposals().then(setProposals).catch(() => {})
-              }
+              onRefresh={refreshProposals}
             />
             </ErrorBoundary>
+          )}
+          </>
           )}
         </main>
       </ErrorBoundary>

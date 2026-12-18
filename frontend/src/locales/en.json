@@ -105,5 +105,28 @@
   "vote_submit": "Submit vote",
   "vote_submitting": "Submitting vote...",
   "vote_error_failed": "Failed to submit vote",
-  "vote_success": "Vote submitted successfully"
+  "vote_success": "Vote submitted successfully",
+
+  "proposer_profile_heading": "Proposer Profile",
+  "proposer_explorer_link": "View on Stellar Explorer",
+  "proposer_empty_title": "No proposals from this proposer",
+  "proposer_empty_message": "This address has not created any proposals yet.",
+  "proposer_back_link": "Back to proposals",
+
+  "participation_badge_title": "Governance Participation",
+  "participation_score_label": "Participation score",
+  "participation_share_link": "Share link",
+  "participation_share_image": "Share image",
+  "participation_threshold_message": "You have participated in over 50% of proposals while holding tokens.",
+
+  "quorum_progress_label": "% of quorum",
+  "quorum_met_indicator": "Quorum met",
+  "quorum_progress_aria": "Quorum progress",
+
+  "timeline_view_toggle": "Timeline view",
+  "grid_view_toggle": "Grid view",
+  "timeline_aria_label": "Governance timeline",
+  "timeline_axis_start": "Start",
+  "timeline_axis_end": "End",
+  "timeline_axis_today": "Today"
 }

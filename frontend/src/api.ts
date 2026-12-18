@@ -126,6 +126,43 @@ export async function fetchAllProposals(
     .map(r => r.value);
 }
 
+/**
+ * Issue #542: Fetch all proposals created by a given proposer address.
+ * Reuses fetchAllProposals as the single source of truth so callers can share
+ * cached data. Address matching is case-sensitive.
+ */
+export async function fetchProposalsByProposer(
+  address: string,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<Proposal[]> {
+  const all = await fetchAllProposals(onProgress);
+  return all
+    .filter(p => (p as unknown as { proposer?: string }).proposer === address)
+    .sort((a, b) => {
+      const aTime = Number((a as unknown as { start_time?: number | bigint }).start_time ?? 0);
+      const bTime = Number((b as unknown as { start_time?: number | bigint }).start_time ?? 0);
+      return bTime - aTime;
+    });
+}
+
+/**
+ * Issue #543: Determine when an address began holding governance tokens.
+ * The contract does not expose a hold-start timestamp, so this falls back to
+ * the earliest proposal start_time (or 0 when no proposals exist).
+ */
+export async function fetchTokenHoldStart(address: string): Promise<number> {
+  try {
+    const all = await fetchAllProposals();
+    const times = all
+      .map(p => Number((p as unknown as { start_time?: number | bigint }).start_time ?? 0))
+      .filter(t => t > 0);
+    if (times.length === 0) return 0;
+    return Math.min(...times);
+  } catch {
+    return 0;
+  }
+}
+
 export async function fetchHasVoted(proposalId: number, voter: string): Promise<boolean> {
   const result = await simulateCall(
     config.governanceContractId,
