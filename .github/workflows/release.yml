@@ -203,6 +203,29 @@ jobs:
           cat checksums.sha256
           cat *.wasm.sha256
 
+      - name: Install SBOM tooling
+        run: |
+          set -euo pipefail
+          cargo install cargo-cyclonedx --locked
+          npm install -g @cyclonedx/cdxgen
+
+      - name: Generate SBOMs
+        run: |
+          set -euo pipefail
+          mkdir -p release
+
+          # Rust workspace SBOM (CycloneDX JSON)
+          cargo cyclonedx --format json --output-file release/sbom-rust.cdx.json
+
+          # Node dependency manifests SBOM (CycloneDX JSON)
+          cdxgen -o release/sbom-node.cdx.json frontend backend
+
+          # SPDX SBOMs (converted from CycloneDX)
+          cdxgen --spec-version 2.3 -o release/sbom-node.spdx.json frontend backend
+          cargo cyclonedx --format json --spec-version 1.5 --output-file release/sbom-rust.cdx.json
+
+          ls -la release/sbom-*
+
       - name: Extract changelog entry
         id: changelog
         env:
@@ -233,5 +256,8 @@ jobs:
             release/cosmosvote_token.wasm
             release/cosmosvote_token.wasm.sha256
             release/checksums.sha256
+            release/sbom-rust.cdx.json
+            release/sbom-node.cdx.json
+            release/sbom-node.spdx.json
           draft: false
           prerelease: false
