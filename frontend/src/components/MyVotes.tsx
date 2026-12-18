@@ -18,6 +18,9 @@ import { formatTokenAmount } from '../utils';
 import styles from './MyVotes.module.css';
 import skeletonStyles from './ProposalSkeleton.module.css';
 
+/** Maximum number of vote rows rendered per page before pagination activates. */
+export const MY_VOTES_PAGE_SIZE = 50;
+
 interface MyVotesProps {
   /** All proposals fetched from the chain. */
   proposals: Proposal[];
@@ -68,6 +71,7 @@ function MyVotesSkeleton() {
 
 export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps) {
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('All');
+  const [page, setPage] = useState(1);
 
   // Build the list of voted proposals with their VoteRecord attached
   const votedProposals = proposals
@@ -79,6 +83,19 @@ export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps
     outcomeFilter === 'All'
       ? votedProposals
       : votedProposals.filter(({ proposal }) => proposal.state === outcomeFilter);
+
+  // Pagination — only activates when the filtered list exceeds the page size
+  const totalPages = Math.max(1, Math.ceil(filtered.length / MY_VOTES_PAGE_SIZE));
+  const isPaginated = filtered.length > MY_VOTES_PAGE_SIZE;
+  const currentPage = Math.min(page, totalPages);
+  const visibleRows = isPaginated
+    ? filtered.slice((currentPage - 1) * MY_VOTES_PAGE_SIZE, currentPage * MY_VOTES_PAGE_SIZE)
+    : filtered;
+
+  const handleFilterChange = (next: OutcomeFilter) => {
+    setOutcomeFilter(next);
+    setPage(1);
+  };
 
   return (
     <section aria-labelledby="my-votes-heading" className={styles.container}>
@@ -92,7 +109,7 @@ export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps
             <button
               key={f}
               className={`${styles.filterBtn} ${outcomeFilter === f ? styles.filterBtnActive : ''}`}
-              onClick={() => setOutcomeFilter(f)}
+              onClick={() => handleFilterChange(f)}
               aria-pressed={outcomeFilter === f}
             >
               {f}
@@ -123,7 +140,7 @@ export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps
       {/* Vote rows */}
       {!loading && filtered.length > 0 && (
         <ul className={styles.list} aria-label="Voted proposals">
-          {filtered.map(({ proposal: p, record }) => (
+          {visibleRows.map(({ proposal: p, record }) => (
             <li key={String(p.id)} className={styles.row}>
               {/* Title + ID */}
               <div className={styles.titleCell}>
@@ -155,10 +172,37 @@ export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps
         </ul>
       )}
 
+      {/* Pagination controls — shown only when the threshold is exceeded */}
+      {!loading && isPaginated && (
+        <nav className={styles.pagination} aria-label="Vote history pagination">
+          <button
+            type="button"
+            className={styles.pageBtn}
+            onClick={() => setPage(p => Math.max(1, p - 1))}
+            disabled={currentPage <= 1}
+            aria-label="Previous page"
+          >
+            ‹ Prev
+          </button>
+          <span className={styles.pageInfo} aria-live="polite">
+            Page {currentPage} of {totalPages}
+          </span>
+          <button
+            type="button"
+            className={styles.pageBtn}
+            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+            disabled={currentPage >= totalPages}
+            aria-label="Next page"
+          >
+            Next ›
+          </button>
+        </nav>
+      )}
+
       {/* Total count */}
       {!loading && votedProposals.length > 0 && (
         <p className={styles.totalCount}>
-          Showing {filtered.length} of {votedProposals.length} vote{votedProposals.length !== 1 ? 's' : ''}
+          Showing {visibleRows.length} of {votedProposals.length} vote{votedProposals.length !== 1 ? 's' : ''}
         </p>
       )}
     </section>

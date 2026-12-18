@@ -241,3 +241,73 @@ fn test_self_delegation_rejected() {
     assert!(result.is_err(), "self-delegation must be rejected");
 }
 
+// ---------------------------------------------------------------------------
+// Test (issue #557): Token transfer during active vote delegation.
+//
+// Scenario: Alice delegates to Bob, then transfers half of her tokens to
+// Carol, then Bob votes on a proposal.
+//
+// Documented semantics (ADR-003): vote weight is computed from the on-chain
+// balance at the proposal's snapshot point (`snapshot_ledger` recorded when
+// the proposal was created), NOT from the live balance at vote time.
+//
+// Expected behaviour: Bob's vote weight = Bob's own balance + Alice's balance
+// at the snapshot point (i.e. before the transfer to Carol). Carol's tokens
+// must not be counted for Bob, and Alice's post-transfer balance must not
+// reduce Bob's weight.
+//
+// NOTE: If the governance contract instead uses the live balance at vote
+// time, this test will fail and the discrepancy must be tracked in a
+// dedicated bug issue (see issue #557).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_transfer_during_active_delegation_uses_snapshot_balance() {
+    let (env, token_id, gov_id, admin, alice, bob) = setup_delegation_env();
+    env.mock_all_auths();
+
+    let token = TokenContractClient::new(&env, &token_id);
+    let gov = GovernanceContractClient::new(&env, &gov_id);
+
+    let carol = Address::generate(&env);
+
+    // Initial balances: Alice 3_000, Bob 2_000, Carol 0.
+    assert_eq!(token.balance(&alice), 3_000i128);
+    assert_eq!(token.balance(&bob), 2_000i128);
+    assert_eq!(token.balance(&carol), 0i128);
+
+    // Alice delegates to Bob while she still holds her full balance.
+    token.delegate(&alice, &bob);
+    assert_eq!(token.get_delegation(&alice), Some(bob.clone()));
+
+    // Create the proposal. This records the snapshot point used for vote
+    // weight computation (ADR-003: snapshot-based, not live balance).
+    let id = create_test_proposal(&env, &gov, &admin);
+
+    // Alice transfers half her tokens (1_500) to Carol *after* the snapshot.
+    token.transfer(&alice, &carol, &1_500i128);
+    assert_eq!(token.balance(&alice), 1_500i128);
+    assert_eq!(token.balance(&carol), 1_500i128);
+
+    // Bob votes. Per ADR-003, his weight must reflect the snapshot balances:
+    // Bob 2_000 + Alice 3_000 (pre-transfer) = 5_000.
+    // A live-balance implementation would instead yield 2_000 + 1_500 = 3_500.
+    gov.cast_vote(&bob, &id, &Vote::Yes);
+
+    let proposal = gov.get_proposal(&id);
+    assert_eq!(
+        proposal.votes_yes, 5_000i128,
+        "Bob's vote weight must use Alice's balance at the proposal snapshot \
+         (3_000), not her live post-transfer balance (1_500); \
+         a result of 3_500 indicates live-balance semantics and is a \
+         discrepancy against ADR-003 to be tracked in a bug issue"
+    );
+    assert_eq!(proposal.votes_no, 0i128);
+    assert_eq!(proposal.votes_abstain, 0i128);
+    assert_eq!(proposal.voter_count, 1u32);
+
+    // Carol holds tokens but has not delegated; her balance must not be
+    // attributed to Bob.
+    assert!(token.get_delegation(&carol).is_none());
+}
+

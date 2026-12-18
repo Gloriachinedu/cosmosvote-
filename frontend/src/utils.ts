@@ -1,5 +1,31 @@
+import { StrKey } from '@stellar/stellar-sdk';
+
 export function maskAddress(addr: string): string {
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+}
+
+/**
+ * Validates a Stellar Ed25519 public key (`G...`) using full StrKey
+ * validation, including length, prefix, and checksum verification.
+ *
+ * @param value The raw string to validate.
+ * @returns Whether the value is a valid Stellar address.
+ */
+export function isValidStellarAddress(value: string): boolean {
+  if (typeof value !== 'string') {
+    return false;
+  }
+
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+
+  try {
+    return StrKey.isValidEd25519PublicKey(trimmed);
+  } catch {
+    return false;
+  }
 }
 
 /**
