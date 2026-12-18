@@ -105,6 +105,7 @@ Open a GitHub Discussion or Issue tagged `enhancement`. Describe the use case an
 - [ ] Events are emitted for relevant state changes
 - [ ] Storage schema changes are tracked in storage helpers
 - [ ] Documentation and README are updated if needed
+- [ ] `docs/system-architecture.md` (end-to-end system diagram) is updated if service interactions, communication protocols, or data flows changed
 - [ ] `make fmt`, `make lint`, and `make test` pass
 - [ ] Platform-specific setup notes in `docs/GETTING_STARTED.md` are updated if the change affects local development on macOS, Linux, or Windows/WSL2
 
@@ -116,6 +117,7 @@ Open a GitHub Discussion or Issue tagged `enhancement`. Describe the use case an
 - [ ] New features include tests
 - [ ] Bug fixes include a regression test
 - [ ] Documentation updated if public API changed
+- [ ] `docs/system-architecture.md` updated if service interactions, protocols, or data flows changed
 - [ ] CHANGELOG.md updated under `[Unreleased]`
 
 ## Branch Protection Rules

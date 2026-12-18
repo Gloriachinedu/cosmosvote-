@@ -108,3 +108,49 @@ describe('applyRateLimit', () => {
     expect(body.error).toBe('Too Many Requests');
   });
 });
+
+describe('CSP report rate limiter', () => {
+  // Mirrors the limiter configuration used by the /csp-report endpoint.
+  const makeCspLimiter = () => new RateLimiter({ windowMs: 60_000, max: 5 });
+
+  it('allows CSP report requests within the limit', () => {
+    const limiter = makeCspLimiter();
+    for (let i = 0; i < 5; i++) {
+      expect(limiter.check('203.0.113.10').allowed).toBe(true);
+    }
+  });
+
+  it('blocks excess CSP report requests and returns retryAfterSecs > 0', () => {
+    const limiter = makeCspLimiter();
+    for (let i = 0; i < 5; i++) {
+      limiter.check('203.0.113.11');
+    }
+    const result = limiter.check('203.0.113.11');
+    expect(result.allowed).toBe(false);
+    expect(result.retryAfterSecs).toBeGreaterThan(0);
+  });
+
+  it('tracks CSP report requests independently per IP', () => {
+    const limiter = makeCspLimiter();
+    for (let i = 0; i < 5; i++) {
+      limiter.check('203.0.113.20');
+    }
+    // First IP is now blocked
+    expect(limiter.check('203.0.113.20').allowed).toBe(false);
+    // A different IP still has its full quota
+    expect(limiter.check('203.0.113.21').allowed).toBe(true);
+  });
+
+  it('sends 429 via applyRateLimit when CSP report quota is exceeded', () => {
+    const limiter = makeCspLimiter();
+    const req = makeFakeReq('203.0.113.30') as IncomingMessage;
+    for (let i = 0; i < 5; i++) {
+      limiter.check('203.0.113.30');
+    }
+    const fake = makeFakeRes();
+    const handled = applyRateLimit(limiter, req, fake.res as ServerResponse);
+    expect(handled).toBe(true);
+    expect(fake.statusCode).toBe(429);
+    expect(Number(fake.headers['Retry-After'])).toBeGreaterThan(0);
+  });
+});

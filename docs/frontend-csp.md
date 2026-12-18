@@ -38,9 +38,35 @@ The Stellar SDK spawns workers from `blob:` URLs. The production CSP includes `w
 
 ### CSP violation reporting
 
-The production policy includes `report-uri /api/csp-report`. Configure an API Gateway or Lambda endpoint at that path to collect violation reports. Reports are retained in CloudWatch for 14 days (see Terraform configuration).
+The production policy includes both `report-uri` and `report-to` directives pointing at the backend `/csp-report` endpoint:
 
-To enable report-only mode during rollout, add the same policy under the `Content-Security-Policy-Report-Only` header and collect violations before enforcing.
+```
+report-uri /csp-report
+report-to csp-endpoint
+```
+
+`report-to` references a `Reporting-Endpoints` response header that must be emitted alongside the CSP header:
+
+```
+Reporting-Endpoints: csp-endpoint="/csp-report"
+```
+
+`report-uri` is retained for browsers that do not yet support the Reporting API. Both directives target the same backend route, so violations arrive at a single ingestion path regardless of browser.
+
+#### Backend ingestion
+
+The backend exposes `POST /csp-report` to receive violation reports:
+
+- Accepts both the legacy `application/csp-report` payload (`{ "csp-report": { ... } }`) and the Reporting API `application/reports+json` array format.
+- Validates and normalizes the report (document URI, violated directive, blocked URI, disposition, source file/line) before persisting.
+- Logs each violation and stores it for aggregation; malformed or oversized payloads are rejected.
+- The endpoint is rate-limited per client IP to prevent denial-of-service via report flooding. Requests exceeding the limit receive `429 Too Many Requests` and are not stored.
+
+#### Operator visibility
+
+Aggregated CSP violations are available to operators in the admin dashboard under the CSP violation summary view. The summary shows violation counts grouped by directive, blocked URI, and document URI over a selectable time window, along with the most recent individual reports for drill-down. Access is restricted to admin users.
+
+To enable report-only mode during rollout, add the same policy (including `report-uri`/`report-to`) under the `Content-Security-Policy-Report-Only` header and collect violations before enforcing.
 
 ### Terraform
 
@@ -67,9 +93,9 @@ connect-src ... ws://localhost:5173
 
 ### Verifying style nonces with report-only mode
 
-1. Serve the production build with the policy under `Content-Security-Policy-Report-Only` (with `style-src 'nonce-{{NONCE}}'` and no `'unsafe-inline'`) and `report-uri /api/csp-report`.
+1. Serve the production build with the policy under `Content-Security-Policy-Report-Only` (with `style-src 'nonce-{{NONCE}}'` and no `'unsafe-inline'`) and `report-uri /csp-report` / `report-to csp-endpoint` (with the matching `Reporting-Endpoints` header).
 2. Exercise the app so that dynamically injected styles are created (navigate between routes, open modals, trigger lazy-loaded components).
-3. Confirm the report endpoint receives **zero** `style-src` violations. Any `style-src` violation indicates a `<style>` tag that bypassed the runtime patch.
+3. Confirm the report endpoint receives **zero** `style-src` violations (check the admin dashboard CSP violation summary). Any `style-src` violation indicates a `<style>` tag that bypassed the runtime patch.
 4. Once the report-only run is clean, switch to the enforcing `Content-Security-Policy` header.
 
 ### Regression test

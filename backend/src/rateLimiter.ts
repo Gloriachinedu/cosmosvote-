@@ -7,6 +7,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'http';
+import { createHmac, randomBytes } from 'crypto';
 import { sendProblem, PROBLEM_TYPES } from './problemJson';
 
 export interface RateLimiterOptions {
@@ -171,4 +172,20 @@ export function applyRateLimit(
   }
 
   return false;
+}
+
+/**
+ * Create a dedicated rate limiter for the `/csp-report` ingestion endpoint.
+ * CSP reports are fire-and-forget from browsers, so the limit is intentionally
+ * stricter than the global limiter to prevent report flooding / DoS.
+ *
+ * Configuration (env vars):
+ *   CSP_REPORT_RATE_LIMIT_WINDOW_MS – window length in ms (default: 60 000 = 1 min)
+ *   CSP_REPORT_RATE_LIMIT_MAX       – max reports per window per IP (default: 20)
+ */
+export function createCspReportRateLimiter(opts: RateLimiterOptions = {}): RateLimiter {
+  return new RateLimiter({
+    windowMs: opts.windowMs ?? Number(process.env.CSP_REPORT_RATE_LIMIT_WINDOW_MS ?? 60_000),
+    max: opts.max ?? Number(process.env.CSP_REPORT_RATE_LIMIT_MAX ?? 20),
+  });
 }

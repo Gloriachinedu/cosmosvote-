@@ -30,6 +30,7 @@ CosmosVote enables DAOs, protocols, and communities to create proposals, cast to
 - [Quick Start](#quick-start)
 - [Project Structure](#project-structure)
 - [Governance Contract Reference](#governance-contract-reference)
+- [Governance Model (Plain-Language Explainer)](./docs/governance-explainer.md)
 - [Token Contract Reference](#token-contract-reference)
 - [Treasury Contract Reference](#treasury-contract-reference)
 - [Proposal Lifecycle](#proposal-lifecycle)
@@ -83,6 +84,10 @@ Decentralized governance is critical for DAOs, protocols, and communities to mak
 │                    └────────────┘                           │
 └─────────────────────────────────────────────────────────────┘
 ```
+### End-to-End System Architecture
+
+The diagram above covers the on-chain contracts only. For a full end-to-end view of how the **frontend**, **backend**, **keeper service**, **notification service**, and **contracts** interact — including communication protocols and data flows — see the system architecture diagram in [docs/system-architecture.md](docs/system-architecture.md).
+
 ### Frontend ↔ Contract Interaction
 
 The user flow between the frontend, wallet, Soroban RPC, and smart contracts is documented below. This flow is also available as a dedicated Mermaid diagram in [docs/frontend-contract-flow.md](docs/frontend-contract-flow.md).
@@ -818,6 +823,8 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md). Quick checklist:
 - [Soroban Documentation](https://soroban.stellar.org/)
 - [Soroban SDK](https://docs.rs/soroban-sdk/)
 - [SEP-41 Token Standard](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0041.md)
+- [System Architecture Diagram](./docs/system-architecture.md)
+- [Governance Model — Plain-Language Explainer](./docs/governance-explainer.md)
 - [Architecture Decision Records](./docs/adr/)
 - [Security Documentation](./docs/security/)
 - [Notification Service](./docs/notification-service.md)
