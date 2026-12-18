@@ -53,6 +53,14 @@ pub use types::Vote;
 // ---------------------------------------------------------------------------
 // Token interface (cross-contract call)
 // ---------------------------------------------------------------------------
+//
+// Reentrancy review (issue #562): all `TokenClient` calls in this contract
+// (`total_supply`, `balance`, `balance_at`, `get_delegation`) are read-only
+// views. They are invoked during validation, before any governance state is
+// written, and cannot mutate governance storage even if the token contract
+// were malicious. Soroban also forbids re-entrancy into a contract that is
+// currently executing, so a callback into governance from the token contract
+// would be rejected by the host. No additional guards are required here.
 
 mod token_interface {
     use soroban_sdk::{contractclient, Address, Env, Vec};
@@ -73,6 +81,13 @@ pub(crate) use token_interface::TokenClient;
 // ---------------------------------------------------------------------------
 // Treasury interface (cross-contract call)
 // ---------------------------------------------------------------------------
+//
+// Reentrancy review (issue #562): `disburse` is the only state-changing
+// cross-contract call made by governance. It is invoked from `execute()`
+// strictly after the proposal has been persisted as `Executed`
+// (checks-effects-interactions), so a re-entrant `execute()` would fail the
+// `ProposalNotPassed` guard. Soroban's host additionally prevents a contract
+// from being re-entered while it is on the call stack. See `AUDIT.md`.
 
 mod treasury_interface {
     use soroban_sdk::{contractclient, Env};
@@ -331,6 +346,8 @@ impl GovernanceContract {
             cancellation_reason: None,
         };
 
+        // All token cross-contract reads above are view-only and complete
+        // before any governance state is written (checks-effects-interactions).
         GovernanceStorage::set_proposal(&env, id, &proposal);
         GovernanceStorage::set_proposal_count(&env, id + 1);
         GovernanceStorage::set_active_proposal_count(&env, active_count + 1);
@@ -505,6 +522,9 @@ impl GovernanceContract {
             }
         }
 
+        // Reentrancy review (issue #562): the token calls below are read-only
+        // views and all governance state writes happen after them, so no
+        // re-entrancy guard is needed.
         let token = GovernanceStorage::voting_token(&env);
         let token_client = TokenClient::new(&env, &token);
 
@@ -803,6 +823,19 @@ impl GovernanceContract {
     }
 
     /// Execute a passed proposal. Admin only.
+    ///
+    /// # Reentrancy review (issue #562)
+    ///
+    /// This is the only governance entrypoint that performs a state-changing
+    /// cross-contract call (`TreasuryClient::disburse`). The call is ordered
+    /// checks-effects-interactions: the proposal is moved to `Executed` and
+    /// persisted *before* the treasury is invoked, so a re-entrant call back
+    /// into governance (e.g. a malicious treasury calling `execute()` again)
+    /// observes `state == Executed` and is rejected with `ProposalNotPassed`.
+    /// Soroban additionally forbids re-entrancy into a contract that is
+    /// currently on the call stack, so this is defence in depth. If the
+    /// treasury call fails, the proposal is rolled back to `ExecutionFailed`
+    /// so the admin can retry once the underlying issue is resolved.
     pub fn execute(env: Env, admin: Address, proposal_id: u64) -> Result<(), ContractError> {
         admin.require_auth();
         Self::assert_admin(&env, &admin)?;
@@ -813,6 +846,13 @@ impl GovernanceContract {
         if proposal.state != ProposalState::Passed && proposal.state != ProposalState::ExecutionFailed {
             return Err(ContractError::ProposalNotPassed);
         }
+
+        // Checks-effects-interactions: mark the proposal as executed and
+        // persist it BEFORE any external call. This prevents a re-entrant
+        // `execute()` from observing a still-`Passed` proposal and disbursing
+        // twice.
+        proposal.state = ProposalState::Executed;
+        GovernanceStorage::set_proposal(&env, proposal_id, &proposal);
 
         // Invoke treasury disbursement if a payload is attached. A failed
         // cross-contract call leaves the proposal in `ExecutionFailed` rather
@@ -831,8 +871,6 @@ impl GovernanceContract {
             }
         }
 
-        proposal.state = ProposalState::Executed;
-        GovernanceStorage::set_proposal(&env, proposal_id, &proposal);
         GovernanceEvents::proposal_executed(&env, proposal_id, &admin);
         Ok(())
     }
@@ -875,6 +913,13 @@ impl GovernanceContract {
     }
 
     /// Upgrade the governance contract WASM. Admin only.
+    ///
+    /// # Reentrancy review (issue #562)
+    ///
+    /// `update_current_contract_wasm` is a host call that does not invoke any
+    /// user-controlled contract, so no callback can re-enter governance. The
+    /// admin authorization check runs before the host call (checks before
+    /// interactions) and no governance storage is mutated afterwards.
     pub fn upgrade(
         env: Env,
         admin: Address,
@@ -907,6 +952,8 @@ impl GovernanceContract {
             return Err(ContractError::InvalidQuorum);
         }
 
+        // Reentrancy review (issue #562): `total_supply` is a read-only view
+        // invoked before any governance state is written.
         let token = GovernanceStorage::voting_token(&env);
         let supply = TokenClient::new(&env, &token).total_supply();
         if new_quorum > supply {
@@ -1234,6 +1281,7 @@ mod update_min_proposal_balance_tests {
             0,
             false,
             None,
+            0,
             0,
         )
         .unwrap();

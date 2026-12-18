@@ -97,8 +97,11 @@ const envSchema = z.object({
   FAUCET_SECRET_KEY_AWS_SECRET_ID: z.string().min(1).optional(),
 
   // Deprecated: raw secret in env var, supported for local dev only.
+  // NOTE: secret env vars (e.g. FAUCET_SECRET_KEY) are covered by pino
+  // redaction in logger.ts; never echo their values in validation errors.
   FAUCET_SECRET_KEY: z.string().optional(),
 }).superRefine((env, ctx) => {
+  // Messages below reference variable names only — never secret values.
   if (env.FAUCET_ENABLED !== 'true') return;
 
   const sources = [
@@ -158,6 +161,8 @@ export function loadEnv(): Env {
   const result = envSchema.safeParse(process.env);
 
   if (!result.success) {
+    // Only issue paths and messages are emitted; Zod messages here never
+    // include received values, so secrets cannot leak into stderr.
     const issues = result.error.issues
       .map((i) => `  • ${i.path.join('.')}: ${i.message}`)
       .join('\n');
