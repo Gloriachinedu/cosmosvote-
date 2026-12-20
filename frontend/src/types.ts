@@ -80,3 +80,20 @@ export interface ProposalComment {
 
 /** Comments grouped by proposalId (stringified bigint key). */
 export type CommentsStore = Record<string, ProposalComment[]>;
+
+/** Paginated response returned by GET /proposals/:id/comments. */
+export interface PaginatedComments {
+  comments: ProposalComment[];
+  page: number;
+  limit: number;
+  total: number;
+}
+
+// --- Faucet claim history (Issue #539) ---
+
+export interface FaucetClaimHistoryEntry {
+  amount: string;
+  symbol: string;
+  transactionHash: string;
+  claimedAtMs: number;
+}

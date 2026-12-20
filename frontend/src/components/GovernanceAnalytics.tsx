@@ -49,6 +49,58 @@ interface AnalyticsData {
   turnoutByProposal: { id: string; title: string; pct: number }[];
   walletVoteCount: number;
   walletTotalWeight: bigint;
+  healthScore: number;
+}
+
+// ─── Governance Health Score ─────────────────────────────────────────────────
+//
+// Composite 0–100 score built from three normalised (0–100) components:
+//
+//   participationRate  = average voter turnout across proposals with a quorum
+//                        (votes cast / quorum × 100, capped at 100)   weight 40%
+//   passRate           = passed / finalised proposals × 100           weight 30%
+//   quorumAchievement  = share of proposals with a quorum that reached
+//                        quorum (turnout ≥ 100%) × 100                weight 30%
+//
+//   healthScore = round(0.4 × participationRate
+//                     + 0.3 × passRate
+//                     + 0.3 × quorumAchievement)
+//
+// The result is clamped to 0–100. When there is no proposal data the score is 0.
+export const HEALTH_SCORE_WEIGHTS = {
+  participation: 0.4,
+  passRate: 0.3,
+  quorumAchievement: 0.3,
+} as const;
+
+export const HEALTH_SCORE_FORMULA =
+  'Health Score = 40% × participation rate (avg votes cast / quorum) ' +
+  '+ 30% × proposal pass rate + 30% × quorum achievement rate (share of proposals reaching quorum). ' +
+  'Each component is normalised to 0–100; the weighted sum is rounded and clamped to 0–100.';
+
+export function computeHealthScore(
+  participationRate: number,
+  passRate: number,
+  quorumAchievementRate: number,
+): number {
+  const raw =
+    HEALTH_SCORE_WEIGHTS.participation * participationRate +
+    HEALTH_SCORE_WEIGHTS.passRate * passRate +
+    HEALTH_SCORE_WEIGHTS.quorumAchievement * quorumAchievementRate;
+  return Math.max(0, Math.min(100, Math.round(raw)));
+}
+
+/** Colour band for the health score: green (>70), amber (40–70), red (<40). */
+export function healthScoreColor(score: number): string {
+  if (score > 70) return COLORS.passed;
+  if (score >= 40) return '#E69F00'; // amber (Wong 2011 orange-yellow)
+  return COLORS.rejected;
+}
+
+export function healthScoreLabel(score: number): string {
+  if (score > 70) return 'Healthy';
+  if (score >= 40) return 'Moderate';
+  return 'At risk';
 }
 
 function computeAnalytics(
@@ -75,6 +127,16 @@ function computeAnalytics(
       pct: turnoutPct(p),
     }));
 
+  // Quorum achievement rate: share of proposals with a quorum that reached it
+  const quorumAchievementRate =
+    allWithQuorum.length > 0
+      ? Math.round(
+          (allWithQuorum.filter(p => turnoutPct(p) >= 100).length / allWithQuorum.length) * 100,
+        )
+      : 0;
+
+  const healthScore = computeHealthScore(avgTurnout, passRate, quorumAchievementRate);
+
   // Wallet participation stats
   const walletVoteCount = votedMap.size;
   let walletTotalWeight = 0n;
@@ -82,7 +144,16 @@ function computeAnalytics(
     walletTotalWeight += record.weight;
   }
 
-  return { passCount, rejectCount, passRate, avgTurnout, turnoutByProposal, walletVoteCount, walletTotalWeight };
+  return {
+    passCount,
+    rejectCount,
+    passRate,
+    avgTurnout,
+    turnoutByProposal,
+    walletVoteCount,
+    walletTotalWeight,
+    healthScore,
+  };
 }
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
@@ -284,6 +355,78 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
           >
             ↻ Refresh
           </button>
+        </div>
+      </div>
+
+      {/* Governance Health Score — prominent composite metric */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '1rem',
+          flexWrap: 'wrap',
+          background: 'var(--bg-stat, #f8fafc)',
+          border: `2px solid ${healthScoreColor(data.healthScore)}`,
+          borderRadius: 12,
+          padding: '1rem 1.25rem',
+          marginBottom: '1.25rem',
+        }}
+        role="group"
+        aria-label={`Governance Health Score: ${data.healthScore} out of 100 (${healthScoreLabel(data.healthScore)})`}
+      >
+        <div
+          style={{
+            fontSize: '2.5rem',
+            fontWeight: 800,
+            lineHeight: 1,
+            color: healthScoreColor(data.healthScore),
+          }}
+          aria-hidden="true"
+        >
+          {data.healthScore}
+        </div>
+        <div style={{ flex: 1, minWidth: 180 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              fontSize: '0.95rem',
+              fontWeight: 600,
+              color: 'var(--text-primary, #1e293b)',
+            }}
+          >
+            <span>Governance Health Score</span>
+            <span
+              title={HEALTH_SCORE_FORMULA}
+              aria-label={HEALTH_SCORE_FORMULA}
+              tabIndex={0}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 16,
+                height: 16,
+                borderRadius: '50%',
+                border: '1px solid var(--border-color, #cbd5e1)',
+                fontSize: '0.65rem',
+                color: 'var(--text-muted, #64748b)',
+                cursor: 'help',
+                userSelect: 'none',
+              }}
+            >
+              i
+            </span>
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)', marginTop: 2 }}>
+            {healthScoreLabel(data.healthScore)} · out of 100 ·{' '}
+            <span style={{ color: healthScoreColor(data.healthScore), fontWeight: 600 }}>
+              {data.healthScore > 70 ? 'green (>70)' : data.healthScore >= 40 ? 'amber (40–70)' : 'red (<40)'}
+            </span>
+          </div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted, #94a3b8)', marginTop: 4 }}>
+            {HEALTH_SCORE_FORMULA}
+          </div>
         </div>
       </div>
 

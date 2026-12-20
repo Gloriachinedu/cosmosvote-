@@ -4,6 +4,9 @@ import { createHealthServer } from './health';
 import { NotificationService } from './notificationService';
 import { logger } from './logger';
 import { requestContext } from './requestContext';
+import { createProposalCommentsRouter } from './proposalComments';
+import { createFaucetHistoryRouter } from './faucetHistory';
+import { runMigrations } from './migrations';
 import helmet from 'helmet';
 import compression from 'compression';
 
@@ -18,6 +21,9 @@ checkTlsEnforcement();
 
 // Initialize the append-only audit log for admin operations.
 auditLogger.init({ logPath: env.AUDIT_LOG_PATH });
+
+// Apply pending SQLite schema migrations (proposal comments, faucet claims, ...).
+runMigrations(env.DATABASE_PATH);
 
 const service = new NotificationService({
   rpcUrl: env.STELLAR_RPC_URL,
@@ -68,10 +74,21 @@ const compressionMiddleware = compression({
   },
 });
 
+// Off-chain proposal discussion comments (POST/GET /proposals/:id/comments).
+const proposalCommentsRouter = createProposalCommentsRouter({
+  dbPath: env.DATABASE_PATH,
+});
+
+// Faucet claim history per wallet (GET /faucet/history/:address).
+const faucetHistoryRouter = createFaucetHistoryRouter({
+  dbPath: env.DATABASE_PATH,
+});
+
 const healthServer = createHealthServer(
   () => service.checkReadiness(),
   securityHeaders,
   compressionMiddleware,
+  [proposalCommentsRouter, faucetHistoryRouter],
 );
 const healthPort = env.HEALTH_PORT;
 healthServer.listen(healthPort, '0.0.0.0', () => {

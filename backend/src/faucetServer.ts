@@ -27,25 +27,18 @@ server.listen(port, '0.0.0.0', () => {
   console.info(`Testnet token faucet listening on port ${port}`);
 });
 
+let shuttingDown = false;
 function shutdown(): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
   server.close(() => {
     store.close();
     process.exit(0);
   });
-
-  let shuttingDown = false;
-  function shutdown(): void {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    server.close(() => {
-      store.close();
-      process.exit(0);
-    });
-  }
-
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
 }
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
 main().catch((error) => {
   console.error(

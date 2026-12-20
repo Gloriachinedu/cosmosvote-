@@ -24,6 +24,13 @@ import { formatTokenAmount, maskAddress, sanitizeWalletMessage } from '../utils'
 import { explorerAccountUrl } from '../config';
 import { usePolling } from '../hooks/usePolling';
 import { useI18n } from '../i18n/I18nContext';
+import { fetchProposalComments, submitProposalComment } from '../api';
+import type { ProposalComment } from '../types';
+import { Pagination } from './Pagination';
+import { VoteSimulationPreview } from './VoteSimulationPreview';
+
+/** Number of comments shown per page in the discussion thread. */
+const COMMENTS_PAGE_SIZE = 10;
 
 /** Polling interval in ms — configurable via VITE_TALLY_POLL_INTERVAL, default 15 s. */
 const TALLY_POLL_INTERVAL = Number(import.meta.env.VITE_TALLY_POLL_INTERVAL ?? 15_000);
@@ -127,6 +134,21 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
   const [tallyAnnouncement, setTallyAnnouncement] = useState('');
   const prevTallyRef = useRef<string | null>(null);
 
+  // Discussion comments — Issue #536
+  const [comments, setComments] = useState<ProposalComment[]>([]);
+  const [commentsTotal, setCommentsTotal] = useState(0);
+  const [commentsPage, setCommentsPage] = useState(1);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [commentSubmitError, setCommentSubmitError] = useState<string | null>(null);
+
+  // Vote simulation preview — Issue #537: the vote option the user is
+  // hovering or focusing, used to project the outcome before submitting.
+  const [hoveredVote, setHoveredVote] = useState<VoteChoice | null>(null);
+  const [hoveredChoiceIndex, setHoveredChoiceIndex] = useState<number | null>(null);
+
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   // Ref to the confirmation message — focus moves here after a successful vote
@@ -218,6 +240,55 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
       })
       .finally(() => setVotingPowerLoading(false));
   }, [walletAddress]);
+
+  // Load a page of discussion comments — Issue #536
+  const loadComments = useCallback(async (page: number) => {
+    setCommentsLoading(true);
+    setCommentsError(null);
+    try {
+      const result = await fetchProposalComments(Number(p.id), {
+        page,
+        limit: COMMENTS_PAGE_SIZE,
+      });
+      setComments(result.comments);
+      setCommentsTotal(result.total);
+    } catch (e) {
+      setCommentsError(
+        e instanceof Error ? e.message : t('proposalDetail.commentsLoadFailed'),
+      );
+    } finally {
+      setCommentsLoading(false);
+    }
+  }, [p.id, t]);
+
+  useEffect(() => {
+    void loadComments(commentsPage);
+  }, [loadComments, commentsPage]);
+
+  // Submit a new discussion comment — Issue #536
+  const handleSubmitComment = useCallback(async () => {
+    if (!walletAddress) return;
+    const content = commentDraft.trim();
+    if (!content) return;
+    setCommentSubmitting(true);
+    setCommentSubmitError(null);
+    try {
+      await submitProposalComment(Number(p.id), walletAddress, content);
+      setCommentDraft('');
+      // Jump to the first page (newest comments) and refresh the thread.
+      if (commentsPage === 1) {
+        await loadComments(1);
+      } else {
+        setCommentsPage(1);
+      }
+    } catch (e) {
+      setCommentSubmitError(
+        e instanceof Error ? e.message : t('proposalDetail.commentSubmitFailed'),
+      );
+    } finally {
+      setCommentSubmitting(false);
+    }
+  }, [walletAddress, commentDraft, p.id, commentsPage, loadComments, t]);
 
   // Focus the close button when the dialog opens
   useEffect(() => {
@@ -704,6 +775,10 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                                 checked={isSelected}
                                 disabled={!canVote || isVoting}
                                 onChange={() => setSelectedChoiceIndex(idx)}
+                                onMouseEnter={() => setHoveredChoiceIndex(idx)}
+                                onMouseLeave={() => setHoveredChoiceIndex(null)}
+                                onFocus={() => setHoveredChoiceIndex(idx)}
+                                onBlur={() => setHoveredChoiceIndex(null)}
                                 aria-label={choiceLabel}
                                 aria-pressed={isSelected}
                                 style={{ accentColor: '#2563eb' }}
@@ -770,6 +845,10 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                           <button
                             key={vote}
                             onClick={() => void handleVote(vote)}
+                            onMouseEnter={() => setHoveredVote(vote)}
+                            onMouseLeave={() => setHoveredVote(null)}
+                            onFocus={() => setHoveredVote(vote)}
+                            onBlur={() => setHoveredVote(null)}
                             // aria-pressed reflects whether this choice is the user's current vote
                             aria-pressed={isCurrentVote}
                             // aria-disabled communicates the disabled state to screen readers
@@ -849,9 +928,168 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
             <VoteSimulationPreview
               proposalId={Number(p.id)}
               walletAddress={walletAddress}
+              currentTally={tally}
+              userWeight={
+                ownBalance !== null && delegatedWeight !== null
+                  ? ownBalance + delegatedWeight
+                  : BigInt(0)
+              }
+              decimals={decimals}
+              quorum={p.quorum}
+              pendingVote={hoveredVote}
+              pendingChoiceIndex={hoveredChoiceIndex}
+              choices={safeChoices}
             />
           </div>
         )}
+
+        {/* ── Discussion comments — Issue #536 ── */}
+        <section
+          className="no-print"
+          aria-labelledby="proposal-comments-heading"
+          style={{ marginTop: '1.5rem', borderTop: '1px solid #e5e7eb', paddingTop: '1rem' }}
+        >
+          <h3 id="proposal-comments-heading" style={{ margin: '0 0 0.75rem', fontSize: '1rem' }}>
+            💬 {t('proposalDetail.comments')}
+            {commentsTotal > 0 && (
+              <span style={{ marginLeft: '0.5rem', fontSize: '0.8rem', color: '#6b7280', fontWeight: 400 }}>
+                ({commentsTotal})
+              </span>
+            )}
+          </h3>
+
+          {commentsLoading && (
+            <p role="status" style={{ fontSize: '0.875rem', color: '#6b7280' }}>
+              {t('proposalDetail.commentsLoading')}
+            </p>
+          )}
+
+          {commentsError && (
+            <div
+              role="alert"
+              style={{
+                padding: '0.5rem 0.75rem', background: '#fee2e2', borderRadius: 6,
+                fontSize: '0.8rem', color: '#991b1b', marginBottom: '0.75rem',
+              }}
+            >
+              ⚠️ {commentsError}
+            </div>
+          )}
+
+          {!commentsLoading && !commentsError && comments.length === 0 && (
+            <p style={{ fontSize: '0.875rem', color: '#6b7280' }}>
+              {t('proposalDetail.noComments')}
+            </p>
+          )}
+
+          {comments.length > 0 && (
+            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              {comments.map(comment => (
+                <li
+                  key={comment.id}
+                  style={{
+                    padding: '0.6rem 0.75rem',
+                    background: '#f9fafb',
+                    border: '1px solid #e5e7eb',
+                    borderRadius: 6,
+                    fontSize: '0.875rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                    <span
+                      title={comment.wallet_address}
+                      style={{ fontWeight: 600, color: '#374151', fontSize: '0.8rem' }}
+                    >
+                      {maskAddress(comment.wallet_address)}
+                    </span>
+                    <time
+                      dateTime={new Date(comment.created_at).toISOString()}
+                      style={{ color: '#6b7280', fontSize: '0.75rem' }}
+                    >
+                      {new Date(comment.created_at).toLocaleString()}
+                    </time>
+                  </div>
+                  <p style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: '#1f2937' }}>
+                    {comment.content}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {commentsTotal > COMMENTS_PAGE_SIZE && (
+            <Pagination
+              page={commentsPage}
+              pageSize={COMMENTS_PAGE_SIZE}
+              total={commentsTotal}
+              onPageChange={setCommentsPage}
+            />
+          )}
+
+          {walletAddress ? (
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                void handleSubmitComment();
+              }}
+              style={{ marginTop: '0.75rem' }}
+            >
+              <label
+                htmlFor="proposal-comment-input"
+                style={{ display: 'block', fontSize: '0.8rem', fontWeight: 500, marginBottom: '0.35rem', color: '#374151' }}
+              >
+                {t('proposalDetail.addComment')}
+              </label>
+              <textarea
+                id="proposal-comment-input"
+                value={commentDraft}
+                onChange={e => setCommentDraft(e.target.value)}
+                rows={3}
+                maxLength={2000}
+                disabled={commentSubmitting}
+                placeholder={t('proposalDetail.commentPlaceholder')}
+                style={{
+                  width: '100%', boxSizing: 'border-box', padding: '0.5rem',
+                  borderRadius: 6, border: '1px solid #d1d5db', fontSize: '0.875rem',
+                  resize: 'vertical',
+                }}
+              />
+              {commentSubmitError && (
+                <div
+                  role="alert"
+                  style={{
+                    marginTop: '0.35rem', padding: '0.4rem 0.6rem', background: '#fee2e2',
+                    borderRadius: 5, fontSize: '0.8rem', color: '#991b1b',
+                  }}
+                >
+                  ⚠️ {commentSubmitError}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={commentSubmitting || commentDraft.trim().length === 0}
+                aria-busy={commentSubmitting}
+                style={{
+                  marginTop: '0.5rem',
+                  padding: '0.5rem 1rem',
+                  background: commentSubmitting || commentDraft.trim().length === 0 ? '#e5e7eb' : '#2563eb',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 6,
+                  cursor: commentSubmitting || commentDraft.trim().length === 0 ? 'not-allowed' : 'pointer',
+                  fontWeight: 600,
+                  fontSize: '0.8rem',
+                }}
+              >
+                {commentSubmitting ? t('proposalDetail.submitting') : t('proposalDetail.postComment')}
+              </button>
+            </form>
+          ) : (
+            <p style={{ fontSize: '0.8rem', color: '#6b7280', marginTop: '0.5rem' }}>
+              {t('proposalDetail.connectWalletToComment')}
+            </p>
+          )}
+        </section>
 
         {/* Already voted confirmation (when loaded from chain, not just submitted) */}
         {walletAddress && hasVoted && !voteConfirmation && voteRecord && (
