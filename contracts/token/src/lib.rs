@@ -108,6 +108,11 @@ impl TokenContract {
         TokenStorage::paused(&env)
     }
 
+    /// Returns whether `account` is currently frozen.
+    pub fn is_frozen(env: Env, account: Address) -> bool {
+        TokenStorage::is_frozen(&env, &account)
+    }
+
     /// Return the token name (SEP-41).
     pub fn name(env: Env) -> String {
         TokenStorage::name(&env)
@@ -136,6 +141,7 @@ impl TokenContract {
     ) -> Result<(), ContractError> {
         from.require_auth();
         Self::assert_not_paused(&env)?;
+        Self::assert_not_frozen(&env, &from)?;
         Self::validate_amount(amount)?;
 
         let from_bal = TokenStorage::balance(&env, &from);
@@ -165,6 +171,7 @@ impl TokenContract {
     ) -> Result<(), ContractError> {
         spender.require_auth();
         Self::assert_not_paused(&env)?;
+        Self::assert_not_frozen(&env, &from)?;
         Self::validate_amount(amount)?;
 
         let allowance_record = TokenStorage::allowance_record(&env, &from, &spender)
@@ -222,6 +229,7 @@ impl TokenContract {
         expiry_ledger: Option<u32>,
     ) -> Result<(), ContractError> {
         owner.require_auth();
+        Self::assert_not_frozen(&env, &owner)?;
         if amount < 0 {
             return Err(ContractError::InvalidAmount);
         }
@@ -369,6 +377,7 @@ impl TokenContract {
         delegate_to: Address,
     ) -> Result<(), ContractError> {
         owner.require_auth();
+        Self::assert_not_frozen(&env, &owner)?;
 
         // Guard: cannot delegate to self
         if owner == delegate_to {
@@ -517,6 +526,35 @@ impl TokenContract {
         Ok(())
     }
 
+    /// Freeze `account`, blocking transfers, approvals, delegation and voting.
+    /// Admin only.
+    pub fn freeze_account(
+        env: Env,
+        admin: Address,
+        account: Address,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        Self::assert_admin(&env, &admin)?;
+
+        TokenStorage::set_frozen(&env, &account, true);
+        TokenEvents::account_frozen(&env, &admin, &account);
+        Ok(())
+    }
+
+    /// Unfreeze a previously frozen `account`. Admin only.
+    pub fn unfreeze_account(
+        env: Env,
+        admin: Address,
+        account: Address,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        Self::assert_admin(&env, &admin)?;
+
+        TokenStorage::set_frozen(&env, &account, false);
+        TokenEvents::account_unfrozen(&env, &admin, &account);
+        Ok(())
+    }
+
     // -----------------------------------------------------------------------
     // Internal helpers
     // -----------------------------------------------------------------------
@@ -540,6 +578,14 @@ impl TokenContract {
     fn assert_not_paused(env: &Env) -> Result<(), ContractError> {
         if TokenStorage::paused(env) {
             Err(ContractError::ContractPaused)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn assert_not_frozen(env: &Env, account: &Address) -> Result<(), ContractError> {
+        if TokenStorage::is_frozen(env, account) {
+            Err(ContractError::AccountFrozen)
         } else {
             Ok(())
         }
