@@ -15,6 +15,7 @@
 import { useMemo, useEffect, useState, useCallback } from 'react';
 import type { Proposal, VoteRecord } from '../types';
 import { formatTokenAmount } from '../utils';
+import { errorTracking } from '../errors';
 
 interface Props {
   proposals: Proposal[];
@@ -235,8 +236,31 @@ function PassRateBar({ passCount, rejectCount }: { passCount: number; rejectCoun
 
 export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }: Props) {
   const [lastRefreshed, setLastRefreshed] = useState<Date>(() => new Date());
+  const [retryCount, setRetryCount] = useState(0);
+  const [error, setError] = useState<Error | null>(null);
 
-  const data = useMemo(() => computeAnalytics(proposals, votedMap), [proposals, votedMap]);
+  const data = useMemo(() => {
+    try {
+      const result = computeAnalytics(proposals, votedMap);
+      setError(null);
+      return result;
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      errorTracking.captureException(error, {
+        context: 'GovernanceAnalytics.computeAnalytics',
+        proposalCount: proposals.length,
+      });
+      setError(error);
+      return null;
+    }
+    // retryCount is intentionally included so the Retry button re-triggers computation
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposals, votedMap, retryCount]);
+
+  const handleRetry = useCallback(() => {
+    setError(null);
+    setRetryCount(c => c + 1);
+  }, []);
 
   // Refresh when the tab regains focus
   const handleVisibilityChange = useCallback(() => {
@@ -287,7 +311,46 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
         </div>
       </div>
 
+      {/* Error state */}
+      {error && (
+        <div
+          role="alert"
+          style={{
+            background: 'var(--bg-error, #fef2f2)',
+            border: '1px solid var(--border-error, #fecaca)',
+            borderRadius: 10,
+            padding: '1rem',
+            marginBottom: '1.25rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: '0.875rem', color: 'var(--text-error, #b91c1c)' }}>
+            Analytics unavailable. Try refreshing.
+          </span>
+          <button
+            onClick={handleRetry}
+            aria-label="Retry analytics computation"
+            style={{
+              background: 'none',
+              border: '1px solid var(--border-error, #fecaca)',
+              borderRadius: 6,
+              padding: '0.25rem 0.6rem',
+              fontSize: '0.75rem',
+              cursor: 'pointer',
+              color: 'var(--text-error, #b91c1c)',
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Metric cards — 4 KPIs */}
+      {data && (
       <div
         style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}
         role="list"
@@ -321,8 +384,10 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
           color="var(--text-primary, #1e293b)"
         />
       </div>
+      )}
 
       {/* Charts */}
+      {data && (
       <div
         style={{
           display: 'grid',
@@ -351,6 +416,7 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
           <PassRateBar passCount={data.passCount} rejectCount={data.rejectCount} />
         </div>
       </div>
+      )}
 
       {/* Colour-blindness legend note */}
       <p

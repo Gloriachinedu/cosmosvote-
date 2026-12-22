@@ -28,6 +28,17 @@ const DelegationPanel = lazy(() => import('./components/DelegationPanel'));
 const ALL_STATES: ProposalState[] = ['Active', 'Passed', 'Rejected', 'Executed', 'Cancelled'];
 const PAGE_SIZE = 10;
 
+// Proposal list sort options (Issue #592)
+type SortOption = 'newest' | 'oldest' | 'votes' | 'quorum';
+const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'votes', 'quorum'];
+const DEFAULT_SORT: SortOption = 'newest';
+
+function parseSortFromUrl(): SortOption {
+  const sp = new URLSearchParams(window.location.search);
+  const raw = sp.get('sort');
+  return raw && (SORT_OPTIONS as string[]).includes(raw) ? (raw as SortOption) : DEFAULT_SORT;
+}
+
 // Admin address — in production this would come from the contract or environment config
 const ADMIN_ADDRESS = import.meta.env.VITE_ADMIN_ADDRESS ?? null;
 
@@ -72,28 +83,32 @@ export default function App() {
     (params.get('state') as ProposalState | 'All') ?? 'All'
   );
   const [page, setPage] = useState(Number(params.get('page') ?? 1) || 1);
+  // Sort order, synced to `?sort=` (Issue #592)
+  const [sort, setSort] = useState<SortOption>(() => parseSortFromUrl());
 
   // Debounced search — 300 ms delay (Issue #17)
   const debouncedSearch = useDebounce(search, 300);
 
-  // Sync search + stateFilter + page to URL without triggering a navigation (Issue #17 + #377)
+  // Sync search + stateFilter + page + sort to URL without triggering a navigation (Issue #17 + #377 + #592)
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     if (debouncedSearch) sp.set('q', debouncedSearch); else sp.delete('q');
     if (stateFilter !== 'All') sp.set('state', stateFilter); else sp.delete('state');
     if (page > 1) sp.set('page', String(page)); else sp.delete('page');
+    if (sort !== DEFAULT_SORT) sp.set('sort', sort); else sp.delete('sort');
     const newSearch = sp.toString();
     const newUrl = newSearch ? `?${newSearch}` : window.location.pathname;
     window.history.replaceState(null, '', newUrl);
-  }, [debouncedSearch, stateFilter, page]);
+  }, [debouncedSearch, stateFilter, page, sort]);
 
-  // Restore state from URL on popstate (browser back/forward) (Issue #17 + #377)
+  // Restore state from URL on popstate (browser back/forward) (Issue #17 + #377 + #592)
   useEffect(() => {
     const onPop = () => {
       const sp = new URLSearchParams(window.location.search);
       setSearch(sp.get('q') ?? '');
       setStateFilter((sp.get('state') as ProposalState | 'All') ?? 'All');
       setPage(Number(sp.get('page') ?? 1) || 1);
+      setSort(parseSortFromUrl());
       // Deep-link: browser back closes the modal / restores the list
       setProposalIdParam(parseProposalIdFromUrl());
     };
@@ -193,23 +208,39 @@ export default function App() {
     window.scrollTo({ top: scrollPositionRef.current });
   };
 
+  // Sort the loaded proposals client-side before filtering/pagination (Issue #592)
+  const sortedProposals = useMemo(() => {
+    const list = [...proposals];
+    switch (sort) {
+      case 'oldest':
+        return list.sort((a, b) => Number(a.id) - Number(b.id));
+      case 'votes':
+        return list.sort((a, b) => (b.votesFor + b.votesAgainst) - (a.votesFor + a.votesAgainst));
+      case 'quorum':
+        return list.sort((a, b) => (b.quorumReached ? 1 : 0) - (a.quorumReached ? 1 : 0));
+      case 'newest':
+      default:
+        return list.sort((a, b) => Number(b.id) - Number(a.id));
+    }
+  }, [proposals, sort]);
+
   // Filter computation memoised on the inputs that actually affect the result
   // set (Issue #389). Unrelated state changes (polling updates, theme, etc.)
   // do not recompute this.
   const filtered = useMemo(() => {
-    return proposals.filter(p => {
+    return sortedProposals.filter(p => {
       const matchState = stateFilter === 'All' || p.state === stateFilter;
       const q = debouncedSearch.toLowerCase();
       const matchSearch = !q || p.title.toLowerCase().includes(q) || p.description.toLowerCase().includes(q);
       return matchState && matchSearch;
     });
-  }, [proposals, debouncedSearch, stateFilter]);
+  }, [sortedProposals, debouncedSearch, stateFilter]);
 
-  // Reset to page 1 whenever search or filter changes so the user always
+  // Reset to page 1 whenever search, filter or sort changes so the user always
   // starts at the beginning of the new result set.
   useEffect(() => {
     setPage(1);
-  }, [search, stateFilter]);
+  }, [search, stateFilter, sort]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
 
@@ -484,6 +515,17 @@ export default function App() {
             >
               <option value="All">{t('app.filter.allStates')}</option>
               {ALL_STATES.map(s => <option key={s} value={s}>{t(`proposal.state.${s}`)}</option>)}
+            </select>
+            <select
+              value={sort}
+              onChange={e => setSort(e.target.value as SortOption)}
+              style={{ padding: '0.5rem 0.75rem', border: '1px solid var(--input-border)', borderRadius: 6, fontSize: '0.875rem', background: 'var(--bg-input)', color: 'var(--text-primary)' }}
+              aria-label="Sort proposals"
+            >
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+              <option value="votes">Most Votes</option>
+              <option value="quorum">Quorum %</option>
             </select>
           </div>
 

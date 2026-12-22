@@ -24,6 +24,7 @@ import { formatTokenAmount, maskAddress, sanitizeWalletMessage } from '../utils'
 import { explorerAccountUrl } from '../config';
 import { usePolling } from '../hooks/usePolling';
 import { useI18n } from '../i18n/I18nContext';
+import { useToast } from '../contexts/ToastContext';
 
 /** Polling interval in ms — configurable via VITE_TALLY_POLL_INTERVAL, default 15 s. */
 const TALLY_POLL_INTERVAL = Number(import.meta.env.VITE_TALLY_POLL_INTERVAL ?? 15_000);
@@ -95,6 +96,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
   // Get signTransaction from the wallet store so votes can be signed by the real wallet.
   const { signTransaction } = useWallet();
   const { t } = useI18n();
+  const { showToast } = useToast();
 
   const [hasVoted, setHasVoted] = useState<boolean | null>(null);
   const [voteRecord, setVoteRecord] = useState<{ vote: string; weight: bigint } | null>(null);
@@ -103,6 +105,9 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
   const [voteError, setVoteError] = useState<string | null>(null);
   const [showFullProposer, setShowFullProposer] = useState(false);
   const [copiedProposer, setCopiedProposer] = useState(false);
+  // Share button state — Issue #589
+  const [shareState, setShareState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const shareResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // For multi-choice proposals: the index the user has selected (null = none selected yet)
   const [selectedChoiceIndex, setSelectedChoiceIndex] = useState<number | null>(null);
   // Voting power panel state — issue #20
@@ -239,6 +244,8 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
   }, []);
 
   // Copy the canonical deep-link URL for this proposal to the clipboard.
+  // Falls back to the native share sheet on mobile when the Clipboard API is
+  // unavailable, and to the legacy textarea/execCommand helper otherwise.
   const handleShare = useCallback(async () => {
     const url = `${window.location.origin}/?proposal=${String(p.id)}`;
     const showFeedback = (state: 'copied' | 'error') => {
@@ -246,27 +253,55 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
       if (shareResetTimer.current) clearTimeout(shareResetTimer.current);
       shareResetTimer.current = setTimeout(() => setShareState('idle'), 2_000);
     };
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-        showFeedback('copied');
-      } else {
-        // Fallback for browsers without the Clipboard API
-        const textarea = document.createElement('textarea');
-        textarea.value = url;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        const ok = document.execCommand('copy');
-        document.body.removeChild(textarea);
-        showFeedback(ok ? 'copied' : 'error');
-      }
-    } catch {
+    const notifySuccess = () => {
+      showFeedback('copied');
+      showToast(t('proposalDetail.shareCopied'), 'success');
+    };
+    const notifyError = () => {
       showFeedback('error');
+      showToast(t('proposalDetail.shareFailed'), 'error');
+    };
+
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(url);
+        notifySuccess();
+        return;
+      } catch {
+        // fall through to share sheet / legacy fallback
+      }
     }
-  }, [p.id]);
+
+    // Native share sheet on mobile devices
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(pointer: coarse)').matches));
+    if (isMobile && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: safeTitle, url });
+        showFeedback('copied');
+        return;
+      } catch (err) {
+        // AbortError means the user dismissed the share sheet — not a failure
+        if (err instanceof Error && err.name === 'AbortError') {
+          setShareState('idle');
+          return;
+        }
+        // fall through to legacy fallback
+      }
+    }
+
+    // Legacy fallback for browsers without the Clipboard API
+    const ok = await copyToClipboard(url);
+    if (ok) {
+      notifySuccess();
+    } else {
+      notifyError();
+    }
+  }, [p.id, safeTitle, showToast, t]);
 
   // Move focus to the confirmation message after a successful vote
   useEffect(() => {
@@ -409,16 +444,39 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
         {/* Skeleton pulse animation */}
         <style>{`@keyframes pulse{0%,100%{background-position:100% 50%}50%{background-position:0% 50%}}`}</style>
         {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
           <h2 id="proposal-dialog-title" style={{ margin: 0 }}>
             {t('proposalDetail.title', { id: String(p.id) })}
           </h2>
-          <button
-            ref={closeButtonRef}
-            onClick={onClose}
-            aria-label={t('proposalDetail.closeDialog')}
-            style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer' }}
-          >×</button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={() => void handleShare()}
+              aria-label={
+                shareState === 'copied'
+                  ? t('proposalDetail.shareCopied')
+                  : t('proposalDetail.shareProposal')
+              }
+              title={t('proposalDetail.shareProposal')}
+              style={{
+                background: shareState === 'copied' ? '#dcfce7' : 'none',
+                border: '1px solid #e5e7eb',
+                borderRadius: 6,
+                padding: '0.25rem 0.5rem',
+                fontSize: '0.875rem',
+                cursor: 'pointer',
+                color: shareState === 'error' ? '#dc2626' : '#374151',
+              }}
+            >
+              {shareState === 'copied' ? '✅' : '🔗'}
+            </button>
+            <button
+              ref={closeButtonRef}
+              onClick={onClose}
+              aria-label={t('proposalDetail.closeDialog')}
+              style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer' }}
+            >×</button>
+          </div>
         </div>
 
         <h3 style={{ margin: '0 0 0.5rem' }}>{safeTitle}</h3>
