@@ -77,6 +77,38 @@ impl TokenContract {
         TokenStorage::balance(&env, &owner)
     }
 
+    /// Return `owner`'s balance as of the given ledger sequence (inclusive).
+    ///
+    /// # Ledger-sequence semantics
+    /// * A balance snapshot is written on **every** balance mutation
+    ///   (`transfer`, `transfer_from`, `mint`, `burn`, `burn_self`,
+    ///   `burn_from`, and `initialize`), keyed by the ledger sequence at which
+    ///   the mutation occurred.
+    /// * `balance_at(owner, ledger)` returns the snapshot recorded at exactly
+    ///   `ledger`. It does **not** interpolate between snapshots: if the
+    ///   owner's balance did not change at `ledger`, no entry exists for that
+    ///   sequence.
+    /// * When no snapshot exists for `ledger` (the account was never touched at
+    ///   that ledger, or the snapshot TTL has expired), the function falls back
+    ///   to the **live** balance. This preserves backward compatibility while
+    ///   the snapshot infrastructure is being populated, but callers must be
+    ///   aware that the fallback is not a historical value.
+    ///
+    /// # Relationship with `Proposal.snapshot_ledger`
+    /// The governance contract records `Proposal.snapshot_ledger` when a
+    /// proposal is created. Voters and keepers must pass that exact value to
+    /// `balance_at` so vote weight is computed against the balance at proposal
+    /// creation rather than the current balance.
+    ///
+    /// # Example
+    /// ```ignore
+    /// // Governance contract / keeper computing vote weight for a voter:
+    /// let proposal = governance.get_proposal(&env, proposal_id);
+    /// let weight = token_client.balance_at(&voter, &(proposal.snapshot_ledger as u64));
+    /// // `weight` is the voter's balance at `proposal.snapshot_ledger`.
+    /// // If no snapshot exists for that ledger, `weight` falls back to the
+    /// // voter's live balance — see the semantics above.
+    /// ```
     pub fn balance_at(env: Env, owner: Address, ledger: u64) -> i128 {
         // Try to read the snapshot stored at the given ledger sequence.
         // Snapshots are written by set_balance on every transfer/mint/burn,

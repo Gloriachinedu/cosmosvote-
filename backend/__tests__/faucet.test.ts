@@ -216,4 +216,19 @@ describe('faucet endpoint', () => {
     }
     expect(mint).toHaveBeenCalledTimes(50);
   });
+
+  it('allows exactly one of 10 concurrent claims from the same address', async () => {
+    const address = Keypair.random().publicKey();
+
+    const responses = await Promise.all(Array.from({ length: 10 }, () => fetch(`${baseUrl}/api/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: config.allowedOrigin },
+      body: JSON.stringify({ address }),
+    })));
+
+    const statuses = responses.map(response => response.status);
+    expect(statuses.filter(status => status === 200)).toHaveLength(1);
+    expect(statuses.filter(status => status === 429)).toHaveLength(9);
+    expect(mint).toHaveBeenCalledTimes(1);
+  });
 });
