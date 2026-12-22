@@ -106,8 +106,14 @@ services:
       FAUCET_RPC_URL: https://soroban-testnet.stellar.org
       FAUCET_AMOUNT: ${FAUCET_AMOUNT:-1000000000}
       FAUCET_TOKEN_DECIMALS: ${FAUCET_TOKEN_DECIMALS:-7}
+      # SQLite claim database lives on the named `faucet-data` volume so claim
+      # records survive container replacement (`docker compose up --force-recreate`,
+      # image rebuilds, host restarts). Never run `docker compose down -v` or
+      # `docker volume rm` against this volume unless you intend to wipe claims.
+      # Backup/restore/migration procedures: docs/backup-and-restore.md
       FAUCET_DB_PATH: /data/faucet.sqlite
     volumes:
+      # Persistent storage for the faucet SQLite database (see docs/backup-and-restore.md).
       - faucet-data:/data
     secrets:
       - faucet_secret_key
@@ -132,6 +138,11 @@ secrets:
 volumes:
   cargo-cache:
   target-cache:
+  # Named volume holding the faucet SQLite claim database (mounted at /data in
+  # the `faucet` service). It is intentionally NOT `external` and has no
+  # `driver_opts` bind, so it persists across container recreation but is
+  # removed by `docker compose down -v`. Back up before any destructive
+  # operation; see docs/backup-and-restore.md.
   faucet-data:
 
 networks:

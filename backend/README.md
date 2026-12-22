@@ -76,6 +76,40 @@ Errors are captured via [Sentry](https://sentry.io). Set `SENTRY_DSN` in your en
    - Any `Critical` level event — page on-call immediately.
    - Any `Error` level event in `production` environment — notify team channel.
 
+### Error Context
+
+Every event reported to Sentry is enriched with the following scope context so issues can be
+triaged without reproducing them locally:
+
+| Context | Source | Example |
+|---------|--------|---------|
+| `environment` | `NODE_ENV` (`staging` / `production` / `development`) | `production` |
+| `release` | Service version from `package.json` | `cosmosvote-backend@1.4.0` |
+| `runtime` | Node.js version | `node 20.11.1` |
+| `request_id` | `X-Request-Id` header, or a generated UUID when absent | `3f1c...` |
+| `route` | Matched route pattern for errors caught in middleware | `POST /api/faucet/claim` |
+
+Errors caught in HTTP middleware attach the request ID and route as tags (`request_id`, `route`)
+and as a `request` context entry. The request ID is also echoed back in the `X-Request-Id`
+response header so a user-reported error can be correlated with a Sentry event.
+
+### PII Scrubbing Rules
+
+Sensitive data is explicitly excluded from error context before events leave the process:
+
+- **Never sent:** `Authorization` and `Cookie` headers, `X-Api-Key`, `X-Admin-Key`, and any
+  header whose name matches `token`, `secret`, `key`, `password`, or `auth` (case-insensitive).
+- **Redacted in request bodies and query strings:** fields named `address`, `email`, `token`,
+  `secret`, `password`, `privateKey`, `adminSecretKey`, and `signature` are replaced with
+  `[Filtered]`.
+- **Never sent:** environment variables, `FAUCET_ADMIN_SECRET_KEY`, `SENTRY_DSN`, webhook URLs
+  with embedded credentials, and raw Soroban transaction envelopes.
+- **Sentry-side scrubbing:** configure a *Data Scrubbing* rule in the Sentry project to drop
+  events containing `FAUCET_ADMIN_SECRET_KEY` or `SENTRY_DSN` values as a second line of defense.
+
+When adding new error reporting, do not pass raw request objects, headers, or environment
+variables into `captureException`/`captureMessage`; pass only the fields listed above.
+
 ## Setup
 
 ```bash
@@ -110,3 +144,34 @@ npm run start:faucet
 It exposes `POST /api/faucet/claim` with `{ "address": "G..." }`. The service signs only Soroban testnet transactions, mints `FAUCET_AMOUNT` base units, and permits one claim per wallet address every 24 hours. The SQLite database at `FAUCET_DB_PATH` must be on durable storage; losing it resets cooldown records. Keep the admin key in the deployment secret manager and fund its testnet account with XLM for transaction fees. Do not expose this service with a mainnet admin key.
 
 For local container testing, set `FAUCET_TOKEN_CONTRACT_ID` and `FAUCET_ADMIN_SECRET_KEY`, then run `docker compose --profile faucet up --build faucet`. The compose profile mounts a persistent `faucet-data` volume. Run one faucet instance against that SQLite volume; do not scale it across hosts.
+
+To back up the faucet SQLite database, run `scripts/backup-faucet-db.sh` (see
+[`docs/backup-and-restore.md`](../docs/backup-and-restore.md) for the full backup, restore, and
+migration procedure).
+
+## TypeScript Path Aliases
+
+The backend `tsconfig.json` defines path aliases so deep relative imports can be replaced with
+stable, readable specifiers. Aliases are resolved at compile time by `tsc` and at runtime by
+`tsconfig-paths` (loaded via `-r tsconfig-paths/register` in the npm scripts).
+
+| Alias | Maps to | Example |
+|-------|---------|---------|
+| `@utils/*` | `src/utils/*` | `import { logger } from '@utils/logger'` |
+| `@services/*` | `src/services/*` | `import { pollEvents } from '@services/poller'` |
+| `@config/*` | `src/config/*` | `import { config } from '@config/index'` |
+| `@middleware/*` | `src/middleware/*` | `import { requestContext } from '@middleware/requestContext'` |
+| `@routes/*` | `src/routes/*` | `import { faucetRouter } from '@routes/faucet'` |
+| `@types/*` | `src/types/*` | `import type { Claim } from '@types/faucet'` |
+| `@/*` | `src/*` | `import { app } from '@/app'` |
+
+### Usage guidance
+
+- Use an alias whenever an import would otherwise traverse **3 or more directory levels**
+  (e.g. replace `'../../../utils/logger'` with `'@utils/logger'`).
+- Sibling and parent imports (`'./foo'`, `'../bar'`) may stay relative.
+- Prefer the most specific alias (`@utils/logger`) over the catch-all `@/utils/logger`.
+- Tests use the same aliases; Jest resolves them through `moduleNameMapper` in
+  `jest.config.js`, so no relative-path workarounds are needed in test files.
+- After adding a new top-level directory under `src/`, add a matching alias to both
+  `tsconfig.json` and `jest.config.js`.

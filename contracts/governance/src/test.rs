@@ -1124,6 +1124,40 @@ fn test_cancel_admin_transfer_no_pending_fails() {
     assert_eq!(result, Err(Ok(ContractError::NoPendingAdmin)));
 }
 
+/// Issue #599: get_pending_admin returns None initially, Some(new_admin) after
+/// propose_admin, and None again after accept_admin.
+#[test]
+fn test_get_pending_admin_lifecycle() {
+    let env = Env::default();
+    let (gov, _, admin, voter, _) = setup(&env);
+
+    // No transfer in progress at initialization.
+    assert_eq!(gov.get_pending_admin(), None);
+
+    // After propose_admin the pending admin is exposed.
+    gov.propose_admin(&admin, &voter);
+    assert_eq!(gov.get_pending_admin(), Some(voter.clone()));
+
+    // After accept_admin the pending admin is cleared.
+    gov.accept_admin(&voter);
+    assert_eq!(gov.get_pending_admin(), None);
+    assert_eq!(gov.admin(), voter);
+}
+
+/// Issue #599: get_pending_admin returns None after cancel_admin_transfer.
+#[test]
+fn test_get_pending_admin_cleared_after_cancel() {
+    let env = Env::default();
+    let (gov, _, admin, voter, _) = setup(&env);
+
+    gov.propose_admin(&admin, &voter);
+    assert_eq!(gov.get_pending_admin(), Some(voter.clone()));
+
+    gov.cancel_admin_transfer(&admin);
+    assert_eq!(gov.get_pending_admin(), None);
+    assert_eq!(gov.admin(), admin);
+}
+
 #[test]
 fn test_pause_unpause() {
     let env = Env::default();

@@ -1,5 +1,11 @@
+import { randomUUID } from 'crypto';
 import { loadEnv } from './env';
-import { initErrorTracking, flushErrorTracking } from './errorTracking';
+import {
+  initErrorTracking,
+  flushErrorTracking,
+  captureError,
+  setErrorTrackingRequestContext,
+} from './errorTracking';
 import { createHealthServer } from './health';
 import { NotificationService } from './notificationService';
 import { logger } from './logger';
@@ -68,10 +74,37 @@ const compressionMiddleware = compression({
   },
 });
 
+// Request context middleware. Generates (or propagates) a request ID, exposes
+// it on the request/response, and attaches it to the error-tracking scope so
+// any error reported while handling the request can be correlated.
+// Only the request ID and route are forwarded — never auth tokens, cookies,
+// or other sensitive headers.
+const requestContextMiddleware = (req: any, res: any, next: () => void) => {
+  const incoming = req.headers?.['x-request-id'];
+  const requestId =
+    typeof incoming === 'string' && incoming.length > 0 && incoming.length <= 128
+      ? incoming
+      : randomUUID();
+  const route = req.route?.path ?? req.path ?? req.url ?? 'unknown';
+
+  req.requestId = requestId;
+  res.setHeader('x-request-id', requestId);
+
+  setErrorTrackingRequestContext({ requestId, route });
+
+  try {
+    next();
+  } catch (err) {
+    captureError(err, { requestId, route });
+    throw err;
+  }
+};
+
 const healthServer = createHealthServer(
   () => service.checkReadiness(),
   securityHeaders,
   compressionMiddleware,
+  requestContextMiddleware,
 );
 const healthPort = env.HEALTH_PORT;
 healthServer.listen(healthPort, '0.0.0.0', () => {
