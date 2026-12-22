@@ -95,4 +95,11 @@ impl TokenEvents {
             new_wasm_hash.clone(),
         );
     }
+
+    pub fn metadata_uri_updated(env: &Env, uri: &soroban_sdk::String) {
+        env.events().publish(
+            (symbol_short!("token"), symbol_short!("metauri")),
+            uri.clone(),
+        );
+    }
 }

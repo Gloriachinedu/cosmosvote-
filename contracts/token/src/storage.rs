@@ -14,6 +14,7 @@ pub enum InstanceKey {
     Symbol,
     Decimals,
     Paused,
+    MetadataUri,
 }
 
 #[soroban_sdk::contracttype]
@@ -131,6 +132,16 @@ impl TokenStorage {
     }
     pub fn set_paused(env: &Env, v: bool) {
         env.storage().instance().set(&InstanceKey::Paused, &v);
+    }
+
+    pub fn metadata_uri(env: &Env) -> String {
+        env.storage()
+            .instance()
+            .get(&InstanceKey::MetadataUri)
+            .unwrap_or(String::from_slice(env, ""))
+    }
+    pub fn set_metadata_uri(env: &Env, v: &String) {
+        env.storage().instance().set(&InstanceKey::MetadataUri, v);
     }
 
     pub fn balance(env: &Env, owner: &Address) -> i128 {

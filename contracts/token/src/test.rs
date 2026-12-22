@@ -399,6 +399,73 @@ fn test_metadata_custom_values() {
 }
 
 #[test]
+fn test_metadata_uri_default_is_empty() {
+    let env = Env::default();
+    let (token, _, _) = setup(&env);
+    assert_eq!(token.metadata_uri(), String::from_slice(&env, ""));
+}
+
+#[test]
+fn test_set_metadata_uri_by_admin() {
+    let env = Env::default();
+    let (token, admin, _) = setup(&env);
+    let uri = String::from_slice(&env, "https://example.com/token-metadata.json");
+
+    token.set_metadata_uri(&admin, &uri);
+    assert_eq!(token.metadata_uri(), uri);
+}
+
+#[test]
+fn test_set_metadata_uri_emits_event() {
+    let env = Env::default();
+    let (token, admin, _) = setup(&env);
+    let uri = String::from_slice(&env, "https://example.com/token-metadata.json");
+
+    token.set_metadata_uri(&admin, &uri);
+
+    let events = env.events().all();
+    let expected_topics: soroban_sdk::Vec<soroban_sdk::Val> = soroban_sdk::Vec::from_array(
+        &env,
+        [
+            soroban_sdk::Symbol::new(&env, "MetadataUriUpdated").into_val(&env),
+        ],
+    );
+    let found = events.iter().any(|(_, topics, _)| topics == expected_topics);
+    assert!(found, "MetadataUriUpdated event must be emitted");
+}
+
+#[test]
+fn test_set_metadata_uri_non_admin_fails() {
+    let env = Env::default();
+    let (token, _, user) = setup(&env);
+    let uri = String::from_slice(&env, "https://example.com/token-metadata.json");
+
+    let result = token.try_set_metadata_uri(&user, &uri);
+    assert_eq!(result, Err(Ok(ContractError::NotAdmin)));
+}
+
+#[test]
+fn test_set_metadata_uri_non_https_fails() {
+    let env = Env::default();
+    let (token, admin, _) = setup(&env);
+
+    for bad in [
+        "http://example.com/token-metadata.json",
+        "ftp://example.com/token-metadata.json",
+        "example.com/token-metadata.json",
+        "",
+    ] {
+        let uri = String::from_slice(&env, bad);
+        let result = token.try_set_metadata_uri(&admin, &uri);
+        assert_eq!(
+            result,
+            Err(Ok(ContractError::InvalidMetadataUri)),
+            "URI {bad:?} must be rejected"
+        );
+    }
+}
+
+#[test]
 fn test_delegate_and_get_delegation() {
     let env = Env::default();
     let (token, admin, user) = setup(&env);

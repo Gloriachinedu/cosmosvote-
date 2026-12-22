@@ -129,6 +129,124 @@ check_docs_coverage() {
   fi
 }
 
+# Extract env var names referenced in backend/src/env.ts.
+# Handles process.env.X, process.env['X'], process.env["X"], import.meta.env.X,
+# and destructuring such as `const { X, Y } = process.env`.
+get_env_ts_vars() {
+  local env_ts="$1"
+  [[ -f "$env_ts" ]] || return 0
+
+  {
+    # process.env.X / import.meta.env.X
+    grep -ohE '(process|import\.meta)\.env\.[A-Z][A-Z0-9_]*' "$env_ts" \
+      | sed -E 's/.*\.env\.//'
+    # process.env['X'] / process.env["X"]
+    grep -ohE '(process|import\.meta)\.env\[[[:space:]]*['"'"'"][A-Z][A-Z0-9_]*['"'"'"][[:space:]]*\]' "$env_ts" \
+      | grep -oE '[A-Z][A-Z0-9_]*'
+    # const { X, Y } = process.env
+    grep -ohE 'const[[:space:]]*\{[^}]*\}[[:space:]]*=[[:space:]]*(process|import\.meta)\.env' "$env_ts" \
+      | sed -E 's/^const[[:space:]]*\{//; s/\}.*$//' \
+      | tr ',' '\n' \
+      | sed -E 's/^[[:space:]]*//; s/[[:space:]]*$//; s/:.*$//; s/=.*$//' \
+      | grep -E '^[A-Z][A-Z0-9_]*$' || true
+  } | sort -u
+}
+
+# Bidirectional sync check between backend/src/env.ts and a .env.example file.
+# Fails if a var in env.ts is missing from .env.example, or if a var in
+# .env.example is not referenced in env.ts (suppressions are respected).
+check_env_ts_sync() {
+  local env_ts="$1"
+  local example_file="$2"
+  local label="$3"
+
+  echo ""
+  echo "── env.ts sync: ${label} ─────────────────────────────────────────────"
+
+  if [[ ! -f "$env_ts" ]]; then
+    echo -e "${YELLOW}  ⚠ env.ts not found: ${env_ts} — skipping${NC}"
+    return
+  fi
+
+  if [[ ! -f "$example_file" ]]; then
+    echo -e "${RED}  ✗ .env.example not found: ${example_file}${NC}"
+    exit_code=1
+    return
+  fi
+
+  mapfile -t env_ts_vars < <(get_env_ts_vars "$env_ts")
+  mapfile -t example_keys < <(get_example_keys "$example_file")
+  mapfile -t source_supp < <(get_source_suppressions "$(dirname "$env_ts")")
+  mapfile -t example_supp < <(get_example_suppressions "$example_file")
+
+  declare -A env_ts_map
+  for k in "${env_ts_vars[@]}"; do
+    [[ -n "$k" ]] && env_ts_map["$k"]=1
+  done
+
+  declare -A example_map
+  for k in "${example_keys[@]}"; do
+    [[ -n "$k" ]] && example_map["$k"]=1
+  done
+
+  declare -A supp_map
+  for s in "${source_supp[@]}" "${example_supp[@]}"; do
+    [[ -n "$s" ]] && supp_map["$s"]=1
+  done
+
+  local missing_from_example=()
+  local extra_in_example=()
+
+  for var in "${env_ts_vars[@]}"; do
+    [[ -z "$var" ]] && continue
+    if is_builtin "$var"; then
+      continue
+    fi
+    if [[ -n "${supp_map[$var]:-}" ]]; then
+      continue
+    fi
+    if [[ -z "${example_map[$var]:-}" ]]; then
+      missing_from_example+=("$var")
+    fi
+  done
+
+  for var in "${example_keys[@]}"; do
+    [[ -z "$var" ]] && continue
+    if is_builtin "$var"; then
+      continue
+    fi
+    if [[ -n "${supp_map[$var]:-}" ]]; then
+      continue
+    fi
+    if [[ -z "${env_ts_map[$var]:-}" ]]; then
+      extra_in_example+=("$var")
+    fi
+  done
+
+  if [[ ${#missing_from_example[@]} -eq 0 && ${#extra_in_example[@]} -eq 0 ]]; then
+    echo -e "${GREEN}  ✓ ${env_ts} and ${example_file} are in sync (${#env_ts_vars[@]} var(s))${NC}"
+  else
+    if [[ ${#missing_from_example[@]} -gt 0 ]]; then
+      echo -e "${RED}  ✗ ${#missing_from_example[@]} env var(s) in ${env_ts} missing from ${example_file}:${NC}"
+      for m in "${missing_from_example[@]}"; do
+        echo -e "${RED}    - ${m}${NC}"
+      done
+    fi
+    if [[ ${#extra_in_example[@]} -gt 0 ]]; then
+      echo -e "${RED}  ✗ ${#extra_in_example[@]} env var(s) in ${example_file} not referenced in ${env_ts}:${NC}"
+      for e in "${extra_in_example[@]}"; do
+        echo -e "${RED}    - ${e}${NC}"
+      done
+    fi
+    echo ""
+    echo -e "  To suppress a false positive, add this comment in ${env_ts}:"
+    echo -e "    // env-check:ignore VAR_NAME"
+    echo -e "  Or add this to ${example_file}:"
+    echo -e "    # env-check:ignore VAR_NAME"
+    exit_code=1
+  fi
+}
+
 # Extract env var references from source files.
 # Scans .ts/.tsx/.js/.jsx for process.env.* and import.meta.env.*
 # Scans .sh for $VAR and ${VAR}
@@ -255,6 +373,7 @@ services=(
   "backend|${ROOT_DIR}/backend/src|${ROOT_DIR}/backend/.env.example|node"
   "frontend|${ROOT_DIR}/frontend/src|${ROOT_DIR}/frontend/.env.example|node"
   "notification-service|${ROOT_DIR}/notification-service/src|${ROOT_DIR}/notification-service/.env.example|node"
+  "root-scripts|${ROOT_DIR}/scripts|${ROOT_DIR}/.env.example|shell"
 )
 
 # If an argument is provided, check only that service
@@ -290,6 +409,11 @@ for svc in "${services[@]}"; do
   IFS='|' read -r name src_dir example_file pattern <<< "$svc"
   check_docs_coverage "$example_file" "$DOC_FILE"
 done
+
+# Bidirectional sync check between backend/src/env.ts and both .env.example files
+ENV_TS="${ROOT_DIR}/backend/src/env.ts"
+check_env_ts_sync "$ENV_TS" "${ROOT_DIR}/backend/.env.example" "backend/.env.example"
+check_env_ts_sync "$ENV_TS" "${ROOT_DIR}/.env.example" "root .env.example"
 
 echo ""
 if [[ $exit_code -eq 0 ]]; then

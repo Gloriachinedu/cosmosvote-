@@ -123,6 +123,13 @@ impl TokenContract {
         TokenStorage::decimals(&env)
     }
 
+    /// Return the off-chain token metadata URI (SEP-41).
+    ///
+    /// Returns an empty string when no metadata URI has been configured.
+    pub fn metadata_uri(env: Env) -> String {
+        TokenStorage::metadata_uri(&env)
+    }
+
     // -----------------------------------------------------------------------
     // Transfers
     // -----------------------------------------------------------------------
@@ -517,6 +524,24 @@ impl TokenContract {
         Ok(())
     }
 
+    /// Set the off-chain token metadata URI. Admin only.
+    ///
+    /// The URI must be an HTTPS URL (i.e. start with `https://`).
+    pub fn set_metadata_uri(
+        env: Env,
+        admin: Address,
+        uri: String,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        Self::assert_admin(&env, &admin)?;
+
+        Self::validate_metadata_uri(&uri)?;
+
+        TokenStorage::set_metadata_uri(&env, &uri);
+        TokenEvents::metadata_uri_updated(&env, &uri);
+        Ok(())
+    }
+
     // -----------------------------------------------------------------------
     // Internal helpers
     // -----------------------------------------------------------------------
@@ -543,5 +568,20 @@ impl TokenContract {
         } else {
             Ok(())
         }
+    }
+
+    /// Validate that `uri` is a non-empty HTTPS URL.
+    fn validate_metadata_uri(uri: &String) -> Result<(), ContractError> {
+        const PREFIX: &[u8] = b"https://";
+        let len = uri.len() as usize;
+        if len <= PREFIX.len() {
+            return Err(ContractError::InvalidMetadataUri);
+        }
+        let mut buf = [0u8; 8];
+        uri.copy_into_slice(&mut buf);
+        if &buf[..PREFIX.len()] != PREFIX {
+            return Err(ContractError::InvalidMetadataUri);
+        }
+        Ok(())
     }
 }

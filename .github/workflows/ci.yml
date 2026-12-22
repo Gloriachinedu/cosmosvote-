@@ -31,14 +31,26 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: .gitleaks.toml
 
-  # Issue #489: fail the build when .env.example contains undocumented variables.
+  # Issue #489 / #605: fail the build when .env.example and env.ts drift apart.
+  # The script checks both directions (vars in env.ts missing from .env.example
+  # and vars in .env.example not referenced in env.ts) for backend and root.
   env-check:
     name: Env Example Check
     runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Validate .env.example documentation
         run: bash scripts/check_env_example.sh
+      - name: Verify env.ts and .env.example are in sync (backend and root)
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/check_env_example.sh ]; then
+            echo "Error: scripts/check_env_example.sh not found"
+            exit 1
+          fi
+          bash scripts/check_env_example.sh --sync backend/src/env.ts backend/.env.example
+          bash scripts/check_env_example.sh --sync backend/src/env.ts .env.example
 
   fmt:
     name: Formatting
@@ -312,6 +324,10 @@ jobs:
         run: npm run typecheck --if-present
       - name: Test backend
         run: npm test --if-present
+      - name: Run notification webhook fuzz test
+        # Issue #608: fuzz the Horizon event payload parser; malformed events
+        # must be logged at WARN and skipped rather than crashing or retrying.
+        run: npm run test:fuzz --if-present
 
   deployment-tooling:
     name: Deployment Tooling Checks
