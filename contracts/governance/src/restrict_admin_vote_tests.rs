@@ -88,6 +88,9 @@ fn create_proposal_by(t: &TestEnv, proposer: &Address) -> u64 {
 // 2×2 matrix tests
 // ---------------------------------------------------------------------------
 
+/// ADR-007 Example 1: admin votes on their own proposal with
+/// `restrict_admin_vote = true` → blocked with `AdminVoteRestricted`.
+///
 /// Cell (admin proposer, flag=true): admin CANNOT vote on own proposal.
 #[test]
 fn test_admin_proposer_flag_true_blocks_admin_vote() {
@@ -104,6 +107,9 @@ fn test_admin_proposer_flag_true_blocks_admin_vote() {
     );
 }
 
+/// ADR-007 Example 3: `restrict_admin_vote = false` allows the admin to vote
+/// on their own proposal.
+///
 /// Cell (admin proposer, flag=false): admin CAN vote on own proposal.
 #[test]
 fn test_admin_proposer_flag_false_allows_admin_vote() {
@@ -119,6 +125,9 @@ fn test_admin_proposer_flag_false_allows_admin_vote() {
     );
 }
 
+/// ADR-007 Example 2: admin votes on another user's proposal with
+/// `restrict_admin_vote = true` → allowed.
+///
 /// Cell (other proposer, flag=true): admin CAN vote on proposals by others.
 #[test]
 fn test_other_proposer_flag_true_allows_admin_vote() {
@@ -135,6 +144,9 @@ fn test_other_proposer_flag_true_allows_admin_vote() {
     );
 }
 
+/// ADR-007 Example 2 (flag=false variant): admin votes on another user's
+/// proposal with `restrict_admin_vote = false` → allowed.
+///
 /// Cell (other proposer, flag=false): admin CAN vote on proposals by others.
 #[test]
 fn test_other_proposer_flag_false_allows_admin_vote() {
@@ -147,6 +159,43 @@ fn test_other_proposer_flag_false_allows_admin_vote() {
     assert!(
         t.gov.has_voted(&proposal_id, &t.admin),
         "admin should be able to vote on others' proposals when restrict_admin_vote=false"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ADR-007 Example 4: non-admin voters on an admin-created proposal
+// ---------------------------------------------------------------------------
+
+/// ADR-007 Example 4: a non-admin voter voting on an admin-created proposal
+/// is unaffected by `restrict_admin_vote = true` → vote succeeds.
+#[test]
+fn test_non_admin_voter_on_admin_proposal_flag_true_allowed() {
+    let env = Env::default();
+    let t = setup_with_flag(&env, true);
+
+    let proposal_id = create_proposal_by(&t, &t.admin.clone());
+
+    t.gov.cast_vote(&t.voter, &proposal_id, &Vote::Yes);
+    assert!(
+        t.gov.has_voted(&proposal_id, &t.voter),
+        "non-admin voter should be able to vote on an admin-created proposal when restrict_admin_vote=true"
+    );
+}
+
+/// ADR-007 Example 4 (flag=false variant): a non-admin voter voting on an
+/// admin-created proposal is unaffected by `restrict_admin_vote = false` →
+/// vote succeeds.
+#[test]
+fn test_non_admin_voter_on_admin_proposal_flag_false_allowed() {
+    let env = Env::default();
+    let t = setup_with_flag(&env, false);
+
+    let proposal_id = create_proposal_by(&t, &t.admin.clone());
+
+    t.gov.cast_vote(&t.voter, &proposal_id, &Vote::No);
+    assert!(
+        t.gov.has_voted(&proposal_id, &t.voter),
+        "non-admin voter should be able to vote on an admin-created proposal when restrict_admin_vote=false"
     );
 }
 

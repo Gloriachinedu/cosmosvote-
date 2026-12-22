@@ -435,3 +435,100 @@ fn test_unauthorized_disbursement_is_rejected() {
     assert_eq!(treasury.get_xlm_balance(), amount);
     assert_eq!(treasury.get_xlm_disbursed(&recipient), 0i128);
 }
+
+// ---------------------------------------------------------------------------
+// Test 6: Governance address cannot call treasury.disburse() directly
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_governance_cannot_disburse_without_passed_proposal() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (gov, _token, treasury, voter, _treasury_id) = setup_gov_treasury(&env);
+
+    let recipient = Address::generate(&env);
+    let amount = 100_000i128;
+
+    treasury.deposit_xlm(&voter, &amount);
+
+    // Even the governance contract address itself must not be able to call
+    // disburse directly — it must go through governance.execute() on a passed
+    // proposal. Simulate a compromised/buggy governance calling out-of-band.
+    let result = treasury.try_disburse(&gov.address, &recipient, &amount);
+    assert!(
+        result.is_err(),
+        "governance must not be able to disburse treasury funds directly"
+    );
+
+    // Treasury balance is untouched
+    assert_eq!(treasury.get_xlm_balance(), amount);
+    assert_eq!(treasury.get_xlm_disbursed(&recipient), 0i128);
+}
+
+// ---------------------------------------------------------------------------
+// Test 7: governance.execute() on a non-Passed proposal fails
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_execute_non_passed_proposal_fails() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (gov, _token, treasury, voter, _treasury_id) = setup_gov_treasury(&env);
+
+    let recipient = Address::generate(&env);
+    let amount = 100_000i128;
+
+    treasury.deposit_xlm(&voter, &amount);
+
+    let action = TreasuryAction::DisburseXlm {
+        recipient: recipient.clone(),
+        amount,
+    };
+
+    // Proposal is still Active (voting period not over)
+    let active_id = gov.create_proposal(
+        &voter,
+        &String::from_str(&env, "Active Proposal"),
+        &String::from_str(&env, "Not yet passed"),
+        &1_000_000i128,
+        &604_800u64,
+        &None,
+        &Some(action.clone()),
+    );
+
+    let active_result = gov.try_execute(&active_id);
+    assert!(
+        active_result.is_err(),
+        "execute on an Active proposal must fail"
+    );
+
+    // Proposal that is Rejected after finalise (no votes cast)
+    let rejected_id = gov.create_proposal(
+        &voter,
+        &String::from_str(&env, "Rejected Proposal"),
+        &String::from_str(&env, "Will be rejected"),
+        &1_000_000i128,
+        &604_800u64,
+        &None,
+        &Some(action),
+    );
+
+    env.ledger().with_mut(|l| {
+        l.timestamp += 604_801u64;
+    });
+
+    gov.finalise(&rejected_id);
+    assert_eq!(gov.get_proposal(&rejected_id).state, ProposalState::Rejected);
+
+    let rejected_result = gov.try_execute(&rejected_id);
+    assert!(
+        rejected_result.is_err(),
+        "execute on a Rejected proposal must fail"
+    );
+
+    // Treasury balance is untouched in both cases
+    assert_eq!(treasury.get_xlm_balance(), amount);
+    assert_eq!(treasury.get_xlm_disbursed(&recipient), 0i128);
+}
