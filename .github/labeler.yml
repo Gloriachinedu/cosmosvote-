@@ -1,0 +1,22 @@
+# Path-based PR labeler configuration (actions/labeler v5 format)
+# Maps changed file globs to existing repository labels.
+
+smart-contract:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'contracts/**'
+
+frontend:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'frontend/**'
+
+backend:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'backend/**'
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'docs/**'
