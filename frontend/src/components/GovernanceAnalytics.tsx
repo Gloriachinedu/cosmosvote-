@@ -138,6 +138,14 @@ function TurnoutBarChart({
       style={{ margin: 0 }}
     >
       <figcaption style={{ fontSize: '0.8rem', color: 'var(--text-muted, #64748b)', marginBottom: '0.5rem' }}>
+        <img
+          src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Crect width='12' height='12' fill='%2356B4E9'/%3E%3C/svg%3E"
+          alt=""
+          aria-hidden="true"
+          width={12}
+          height={12}
+          style={{ verticalAlign: 'middle', marginRight: 4 }}
+        />
         Turnout (% of quorum) — last {data.length} proposals
       </figcaption>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
@@ -203,6 +211,14 @@ function PassRateBar({ passCount, rejectCount }: { passCount: number; rejectCoun
       style={{ margin: 0 }}
     >
       <figcaption style={{ fontSize: '0.8rem', color: 'var(--text-muted, #64748b)', marginBottom: '0.5rem' }}>
+        <img
+          src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Crect width='12' height='12' fill='%23009E73'/%3E%3C/svg%3E"
+          alt=""
+          aria-hidden="true"
+          width={12}
+          height={12}
+          style={{ verticalAlign: 'middle', marginRight: 4 }}
+        />
         Pass / Reject ratio ({total} finalised)
       </figcaption>
       <div style={{ display: 'flex', height: 20, borderRadius: 6, overflow: 'hidden' }}>
@@ -263,7 +279,15 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
         }}
       >
         <h2 style={{ margin: 0, fontSize: '1.1rem', color: 'var(--text-primary, #1e293b)' }}>
-          📊 Governance Analytics
+          <img
+            src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%230072B2'/%3E%3C/svg%3E"
+            alt=""
+            aria-hidden="true"
+            width={16}
+            height={16}
+            style={{ verticalAlign: 'middle', marginRight: 6 }}
+          />
+          Governance Analytics
         </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <span style={{ fontSize: '0.7rem', color: 'var(--text-muted, #94a3b8)' }}>
@@ -282,7 +306,15 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
               color: 'var(--text-muted, #64748b)',
             }}
           >
-            ↻ Refresh
+            <img
+              src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='5' fill='none' stroke='%2364748b' stroke-width='1.5'/%3E%3C/svg%3E"
+              alt=""
+              aria-hidden="true"
+              width={12}
+              height={12}
+              style={{ verticalAlign: 'middle', marginRight: 4 }}
+            />
+            Refresh
           </button>
         </div>
       </div>
@@ -364,6 +396,15 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
         Colours follow the Wong (2011) colour-blind safe palette. All charts include
         accessible labels and ARIA attributes.
       </p>
+
+      {/* Informational status illustration with descriptive alt text */}
+      <img
+        src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='40' viewBox='0 0 120 40'%3E%3Crect width='120' height='40' fill='%23f8fafc'/%3E%3C/svg%3E"
+        alt={`Governance status summary: ${data.passCount} proposals passed, ${data.rejectCount} rejected, ${data.avgTurnout}% average quorum participation`}
+        width={120}
+        height={40}
+        style={{ display: 'block', marginTop: '0.75rem' }}
+      />
     </section>
   );
 }

@@ -98,7 +98,7 @@ function CountdownTimer({ endTime }: { endTime: bigint }) {
       aria-label={t('proposal.timeRemaining', { time: countdown })}
       title={t('proposal.votingEnds', { date: formatDate(endTime) })}
     >
-      ⏱ {countdown}
+      <span aria-hidden="true">⏱</span> {countdown}
     </span>
   );
 }
@@ -153,7 +153,7 @@ function CopyButton({
       title={copied ? 'Copied!' : title}
       className={className}
     >
-      {copied ? '✓' : '📋'}
+      <span aria-hidden="true">{copied ? '✓' : '📋'}</span>
     </button>
   );
 }
@@ -287,7 +287,7 @@ export function ProposalCard({ proposal: p, decimals, onClick }: Props) {
                 alignItems: 'center',
               }}
             >
-              🔗
+              <span aria-hidden="true">🔗</span>
             </button>
           </div>
         </div>
@@ -345,8 +345,19 @@ export function ProposalCard({ proposal: p, decimals, onClick }: Props) {
         />
       </div>
       <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 2 }}>
-        {t('proposal.quorumProgress', { pct })} · ✅ {formatTokenAmount(p.votes_yes, decimals)} · ❌{' '}
-        {formatTokenAmount(p.votes_no, decimals)} · ⬜ {formatTokenAmount(p.votes_abstain, decimals)}
+        {t('proposal.quorumProgress', { pct })} ·{' '}
+        <span role="img" aria-label={t('proposal.votesYes')}>
+          ✅
+        </span>{' '}
+        {formatTokenAmount(p.votes_yes, decimals)} ·{' '}
+        <span role="img" aria-label={t('proposal.votesNo')}>
+          ❌
+        </span>{' '}
+        {formatTokenAmount(p.votes_no, decimals)} ·{' '}
+        <span role="img" aria-label={t('proposal.votesAbstain')}>
+          ⬜
+        </span>{' '}
+        {formatTokenAmount(p.votes_abstain, decimals)}
       </div>
     </article>
   );

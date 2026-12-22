@@ -421,6 +421,11 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
           >×</button>
         </div>
 
+        {/* Image alt-text audit (Issue #593): this component renders no <img>
+            elements — all icons/illustrations are inline emoji or CSS shapes, so
+            there are no image alt violations to fix here. Any future <img> added
+            must carry alt="" when decorative or descriptive alt text otherwise. */}
+
         <h3 style={{ margin: '0 0 0.5rem' }}>{safeTitle}</h3>
         <p style={{ color: '#555' }}>{safeDescription}</p>
 
@@ -448,7 +453,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                 fontWeight: 500,
               }}
             >
-              💬 {t('proposalDetail.discussion')}
+              <span aria-hidden="true">💬</span> {t('proposalDetail.discussion')}
             </a>
           </p>
         )}
@@ -475,7 +480,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                     aria-label={showFullProposer ? t('proposalDetail.hideProposer') : t('proposalDetail.revealProposer')}
                     style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280', fontSize: '0.75rem', padding: 0 }}
                   >
-                    {showFullProposer ? '🙈' : '👁'}
+                    <span aria-hidden="true">{showFullProposer ? '🙈' : '👁'}</span>
                   </button>
                   <button
                     onClick={() => {
@@ -490,7 +495,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                     title={copiedProposer ? 'Copied!' : 'Copy address'}
                     style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280', fontSize: '0.75rem', padding: 0 }}
                   >
-                    {copiedProposer ? '✅' : '📋'}
+                    <span aria-hidden="true">{copiedProposer ? '✅' : '📋'}</span>
                   </button>
                 </span>
               )],
@@ -556,7 +561,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
               outline: 'none',
             }}
           >
-            ✅ {voteConfirmation}
+            <span aria-hidden="true">✅</span> {voteConfirmation}
           </div>
         )}
 
@@ -570,7 +575,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
               fontSize: '0.875rem', marginBottom: '1rem', color: '#991b1b',
             }}
           >
-            ⚠️ {voteError}
+            <span aria-hidden="true">⚠️</span> {voteError}
           </div>
         )}
 
@@ -590,7 +595,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                 }}
               >
                 <div style={{ fontWeight: 600, color: '#1e40af', marginBottom: '0.35rem' }}>
-                  🗳️ {t('proposalDetail.yourVotingPower')}
+                  <span aria-hidden="true">🗳️</span> {t('proposalDetail.yourVotingPower')}
                 </div>
                 {votingPowerLoading ? (
                   <div
@@ -642,7 +647,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                           fontWeight: 500,
                         }}
                       >
-                        ⚠️ {t('proposalDetail.zeroVotingPower')}
+                        <span aria-hidden="true">⚠️</span> {t('proposalDetail.zeroVotingPower')}
                       </div>
                     )}
                   </>
@@ -807,7 +812,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                       >
                         {isVoting
                           ? t('proposalDetail.submitting')
-                          : <>{emoji} {label} <kbd style={{ fontSize: '0.65rem', opacity: 0.75, marginLeft: '0.25rem' }}>{shortcut}</kbd></>
+                          : <><span aria-hidden="true">{emoji}</span> {label} <kbd style={{ fontSize: '0.65rem', opacity: 0.75, marginLeft: '0.25rem' }}>{shortcut}</kbd></>
                         }
                       </button>
                     );
@@ -827,7 +832,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
             aria-live="polite"
             style={{ marginTop: '1rem', padding: '0.75rem', background: '#dcfce7', borderRadius: 8, fontSize: '0.875rem', color: '#166534' }}
           >
-            🏆 {t('proposalDetail.winningChoice', {
+            <span aria-hidden="true">🏆</span> {t('proposalDetail.winningChoice', {
               choice: safeChoices[winningChoiceIndex] ?? t('proposalDetail.choiceFallback', { index: winningChoiceIndex }),
             })}
           </div>
@@ -836,7 +841,7 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
         {/* Connect wallet prompt */}
         {!walletAddress && (
           <div style={{ padding: '0.75rem', background: '#fef3c7', borderRadius: 8, fontSize: '0.875rem', color: '#92400e' }}>
-            ℹ️ {t('proposalDetail.connectWalletPrompt')}
+            <span aria-hidden="true">ℹ️</span> {t('proposalDetail.connectWalletPrompt')}
           </div>
         )}
 
@@ -860,21 +865,21 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
             className="no-print"
             style={{ marginTop: '1rem', padding: '0.75rem', background: '#e0e7ff', borderRadius: 8, fontSize: '0.875rem', color: '#3730a3' }}
           >
-            ✓ {t('proposalDetail.alreadyVoted')} <strong>{voteRecord.vote}</strong> {t('proposalDetail.onThisProposal')}
+            <span aria-hidden="true">✓</span> {t('proposalDetail.alreadyVoted')} <strong>{voteRecord.vote}</strong> {t('proposalDetail.onThisProposal')}
           </div>
         )}
 
         {/* Proposal not active */}
         {walletAddress && !isProposalActive && (
           <div style={{ marginTop: '1rem', padding: '0.75rem', background: '#f3e8ff', borderRadius: 8, fontSize: '0.875rem', color: '#6b21a8' }}>
-            ℹ️ {t('proposalDetail.notActive')}
+            <span aria-hidden="true">ℹ️</span> {t('proposalDetail.notActive')}
           </div>
         )}
 
         {/* Voting not yet open or closed */}
         {walletAddress && isProposalActive && !votingOpen && (
           <div style={{ marginTop: '1rem', padding: '0.75rem', background: '#f3e8ff', borderRadius: 8, fontSize: '0.875rem', color: '#6b21a8' }}>
-            ℹ️ {t('proposalDetail.votingNotOpen')}
+            <span aria-hidden="true">ℹ️</span> {t('proposalDetail.votingNotOpen')}
           </div>
         )}
 

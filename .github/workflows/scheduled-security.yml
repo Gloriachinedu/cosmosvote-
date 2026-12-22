@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   security-events: write   # Required to upload SARIF results
+  issues: write            # Required to open/close ci-failure tracking issues
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -172,3 +173,78 @@ jobs:
               body,
               labels: ['security', 'automated'],
             });
+
+  # ---------------------------------------------------------------------------
+  # Track scheduled-run failures in a deduplicated `ci-failure` issue
+  # ---------------------------------------------------------------------------
+  report-ci-failure:
+    name: Report Scheduled Run Failure
+    runs-on: ubuntu-latest
+    needs: [rust-audit, npm-audit, rust-lint, secret-scan, docker-scan]
+    if: always() && github.event_name == 'schedule'
+    steps:
+      - name: Open or close ci-failure issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v7.0.1
+        env:
+          WORKFLOW_NAME: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_RESULT: ${{ needs.rust-audit.result }}/${{ needs.npm-audit.result }}/${{ needs.rust-lint.result }}/${{ needs.secret-scan.result }}/${{ needs.docker-scan.result }}
+        with:
+          script: |
+            const label = 'ci-failure';
+            const workflowName = process.env.WORKFLOW_NAME;
+            const runUrl = process.env.RUN_URL;
+            const results = process.env.RUN_RESULT;
+            const failed = results.split('/').some((r) => r !== 'success' && r !== 'skipped');
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+              per_page: 100,
+            });
+            const existing = issues.find((i) => i.title.includes(`[${workflowName}]`));
+
+            if (failed) {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  body: `Still failing on ${new Date().toUTCString()}: ${runUrl}\n\nJob results: \`${results}\``,
+                });
+              } else {
+                const body = [
+                  `## Scheduled workflow failure: ${workflowName}`,
+                  '',
+                  `The scheduled run on ${new Date().toUTCString()} failed.`,
+                  '',
+                  `**Run:** ${runUrl}`,
+                  `**Job results:** \`${results}\``,
+                  '',
+                  '> This issue was created automatically and will be closed when the workflow passes again.',
+                ].join('\n');
+                await github.rest.issues.create({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  title: `[${workflowName}] Scheduled CI run failed`,
+                  body,
+                  labels: [label],
+                  assignees: [context.repo.owner],
+                });
+              }
+            } else if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Workflow passed again on ${new Date().toUTCString()}: ${runUrl}`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                state: 'closed',
+              });
+            }

@@ -99,7 +99,14 @@ export function Header({
     <header className={styles.header} role="banner">
       {/* ── Brand ── */}
       <div className={styles.brand}>
-        <h1 className={styles.title}>🌌 CosmosVote</h1>
+        <h1 className={styles.title}>
+          <img
+            src="/logo.svg"
+            alt="CosmosVote"
+            className={styles.logo}
+          />
+          CosmosVote
+        </h1>
         <span className={styles.subtitle}>
           {t('header.subtitle', { network: ACTIVE_NETWORK })}
         </span>
@@ -135,7 +142,7 @@ export function Header({
               : t('header.switchToDarkMode')
           }
         >
-          {theme === 'dark' ? '☀️' : '🌙'}
+          <span aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
         </button>
 
         {/* Wallet section */}

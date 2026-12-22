@@ -134,7 +134,7 @@ export function Pagination({ page, totalPages, totalCount, pageSize, onPrev, onN
             aria-label="Go to previous page"
             style={navBtnStyle(page <= 1)}
           >
-            ← Prev
+            <span aria-hidden="true">←</span> Prev
           </button>
 
           {/* Numbered page buttons */}
@@ -178,7 +178,7 @@ export function Pagination({ page, totalPages, totalCount, pageSize, onPrev, onN
             aria-label="Go to next page"
             style={navBtnStyle(page >= totalPages)}
           >
-            Next →
+            Next <span aria-hidden="true">→</span>
           </button>
         </div>
       </div>

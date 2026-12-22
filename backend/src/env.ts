@@ -98,6 +98,16 @@ const envSchema = z.object({
 
   // Deprecated: raw secret in env var, supported for local dev only.
   FAUCET_SECRET_KEY: z.string().optional(),
+
+  // Amount of tokens dispensed per faucet claim (positive integer, in base units).
+  FAUCET_CLAIM_AMOUNT: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === '' ? 100 : Number(v)))
+    .refine(
+      (n) => Number.isInteger(n) && n > 0,
+      'FAUCET_CLAIM_AMOUNT must be a positive integer',
+    ),
 }).superRefine((env, ctx) => {
   if (env.FAUCET_ENABLED !== 'true') return;
 

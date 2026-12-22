@@ -15,6 +15,7 @@ import {
 } from '@stellar/stellar-sdk';
 import Database from 'better-sqlite3';
 import { logger } from './logger';
+import { env } from './env';
 
 const CLAIM_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_IP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -137,7 +138,8 @@ export interface FaucetConfig {
   tokenContractId: string;
   adminSecretKey: string;
   rpcUrl: string;
-  amount: bigint;
+  /** Claim amount in base units; defaults to the configured FAUCET_CLAIM_AMOUNT. */
+  amount?: bigint;
   tokenDecimals: number;
   /** Per-IP claim cooldown window in milliseconds (default: 24 h). */
   ipCooldownMs?: number;
@@ -164,6 +166,7 @@ async function mintTestTokens(config: FaucetConfig, recipient: string): Promise<
 
   try {
     const account = await server.getAccount(keypair.publicKey());
+    const claimAmount = config.amount ?? env.FAUCET_CLAIM_AMOUNT;
     const transaction = new TransactionBuilder(account, {
       fee: '100000',
       networkPassphrase: Networks.TESTNET,
@@ -172,7 +175,7 @@ async function mintTestTokens(config: FaucetConfig, recipient: string): Promise<
         'mint',
         nativeToScVal(keypair.publicKey(), { type: 'address' }),
         nativeToScVal(recipient, { type: 'address' }),
-        nativeToScVal(config.amount, { type: 'i128' }),
+        nativeToScVal(claimAmount, { type: 'i128' }),
       ))
       .setTimeout(30)
       .build();
@@ -342,7 +345,7 @@ export function createFaucetServer(
         transactionHash,
       });
       sendJson(response, 200, {
-        amount: tokenAmountDisplay(config.amount, config.tokenDecimals),
+        amount: tokenAmountDisplay(config.amount ?? env.FAUCET_CLAIM_AMOUNT, config.tokenDecimals),
         symbol: 'VOTE',
         transactionHash,
         explorerUrl: `${TESTNET_EXPLORER}${transactionHash}`,
@@ -374,9 +377,9 @@ export function readFaucetConfig(env: NodeJS.ProcessEnv): FaucetConfig | null {
   const missing = required.filter(key => !env[key]);
   if (missing.length) throw new Error(`Faucet is enabled but missing: ${missing.join(', ')}`);
 
-  const amount = BigInt(env.FAUCET_AMOUNT ?? '1000000000');
-  if (amount <= 0n || amount > (1n << 127n) - 1n) {
-    throw new Error('FAUCET_AMOUNT must be a positive i128 integer in base units.');
+  const amount = env.FAUCET_CLAIM_AMOUNT;
+  if (!(amount > 0n) || amount > (1n << 127n) - 1n) {
+    throw new Error('FAUCET_CLAIM_AMOUNT must be a positive i128 integer in base units.');
   }
   const tokenDecimals = Number(env.FAUCET_TOKEN_DECIMALS ?? '7');
   if (!Number.isInteger(tokenDecimals) || tokenDecimals < 0 || tokenDecimals > 18) {

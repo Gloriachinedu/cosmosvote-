@@ -97,6 +97,9 @@ export function VoteSimulationPreview({ proposalId, walletAddress }: Props) {
         </button>
       </div>
 
+      {/* Audit note: this component renders no <img> elements; status icons are
+          Unicode glyphs (✓, ⚠, ✗) paired with text, so no alt text is required. */}
+
       {/* Success preview */}
       {preview && (
         <div

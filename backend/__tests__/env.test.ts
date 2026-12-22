@@ -204,3 +204,47 @@ describe('loadEnv faucet secret source validation', () => {
     expect(exitSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('loadEnv FAUCET_CLAIM_AMOUNT validation', () => {
+  let exitSpy: jest.SpyInstance;
+  let stderrSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    exitSpy = jest.spyOn(process, 'exit').mockImplementation((() => {}) as never);
+    stderrSpy = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    delete process.env.GOVERNANCE_CONTRACT_ID;
+    delete process.env.WEBHOOK_URL;
+    delete process.env.FAUCET_CLAIM_AMOUNT;
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.resetModules();
+    delete process.env.FAUCET_CLAIM_AMOUNT;
+  });
+
+  function stderrOutput(): string {
+    return stderrSpy.mock.calls.map((c) => String(c[0])).join('');
+  }
+
+  it('applies the default claim amount when unset', () => {
+    const { loadEnv } = loadWithEnv(REQUIRED);
+    const env = loadEnv();
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(env.FAUCET_CLAIM_AMOUNT).toBe(100);
+  });
+
+  it('accepts a custom positive integer claim amount', () => {
+    const { loadEnv } = loadWithEnv({ ...REQUIRED, FAUCET_CLAIM_AMOUNT: '250' });
+    const env = loadEnv();
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(env.FAUCET_CLAIM_AMOUNT).toBe(250);
+  });
+
+  it.each(['0', '-5', 'abc', '1.5', ''])('rejects invalid FAUCET_CLAIM_AMOUNT value %p', (value) => {
+    const { loadEnv } = loadWithEnv({ ...REQUIRED, FAUCET_CLAIM_AMOUNT: value });
+    loadEnv();
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(stderrOutput()).toMatch(/FAUCET_CLAIM_AMOUNT/);
+  });
+});

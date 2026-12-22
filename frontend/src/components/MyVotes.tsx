@@ -35,6 +35,13 @@ const VOTE_ICON: Record<string, string> = {
   Abstain: '⬜',
 };
 
+/** Descriptive alt text for the vote icons (informational images). */
+const VOTE_ICON_ALT: Record<string, string> = {
+  Yes: 'Voted Yes',
+  No: 'Voted No',
+  Abstain: 'Voted Abstain',
+};
+
 const STATE_BADGE_COLOR: Record<ProposalState, string> = {
   Active: '#2563eb',
   Passed: '#16a34a',
@@ -107,7 +114,7 @@ export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps
       {/* Empty state */}
       {!loading && votedProposals.length === 0 && (
         <div className={styles.emptyState} role="status">
-          <span className={styles.emptyIcon}>📭</span>
+          <img className={styles.emptyIcon} src="📭" alt="" aria-hidden="true" />
           <p>You haven't voted on any proposals yet.</p>
         </div>
       )}
@@ -115,7 +122,7 @@ export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps
       {/* No results for current filter */}
       {!loading && votedProposals.length > 0 && filtered.length === 0 && (
         <div className={styles.emptyState} role="status">
-          <span className={styles.emptyIcon}>🔍</span>
+          <img className={styles.emptyIcon} src="🔍" alt="" aria-hidden="true" />
           <p>No votes match the <strong>{outcomeFilter}</strong> filter.</p>
         </div>
       )}
@@ -133,7 +140,11 @@ export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps
 
               {/* Vote cast */}
               <div className={styles.voteCell} aria-label={`Vote: ${record.vote}`}>
-                <span className={styles.voteIcon}>{VOTE_ICON[record.vote]}</span>
+                <img
+                  className={styles.voteIcon}
+                  src={VOTE_ICON[record.vote]}
+                  alt={VOTE_ICON_ALT[record.vote] ?? `Vote: ${record.vote}`}
+                />
                 <span className={styles.voteLabel}>{record.vote}</span>
               </div>
 

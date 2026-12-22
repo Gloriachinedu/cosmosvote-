@@ -132,6 +132,36 @@ describe('faucet secret resolution', () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).not.toContain(secret);
   });
+
+  it('reads FAUCET_CLAIM_AMOUNT as a positive integer and defaults when unset', () => {
+    const path = join(directory, 'faucet.key');
+    writeFileSync(path, secret);
+    const env = {
+      FAUCET_SECRET_KEY_FILE: path,
+      FAUCET_ALLOWED_ORIGIN: 'https://app.example',
+      FAUCET_DATABASE_PATH: join(directory, 'claims.sqlite'),
+      FAUCET_TOKEN_CONTRACT_ID: 'C'.repeat(56),
+      FAUCET_RPC_URL: 'https://soroban-testnet.stellar.org',
+    };
+
+    expect(readFaucetConfig(env).amount).toBe(1_000_000_000n);
+    expect(readFaucetConfig({ ...env, FAUCET_CLAIM_AMOUNT: '2500000000' }).amount).toBe(2_500_000_000n);
+  });
+
+  it.each(['0', '-5', '1.5', 'abc', ''])('rejects invalid FAUCET_CLAIM_AMOUNT value %p', value => {
+    const path = join(directory, 'faucet.key');
+    writeFileSync(path, secret);
+    const env = {
+      FAUCET_SECRET_KEY_FILE: path,
+      FAUCET_ALLOWED_ORIGIN: 'https://app.example',
+      FAUCET_DATABASE_PATH: join(directory, 'claims.sqlite'),
+      FAUCET_TOKEN_CONTRACT_ID: 'C'.repeat(56),
+      FAUCET_RPC_URL: 'https://soroban-testnet.stellar.org',
+      FAUCET_CLAIM_AMOUNT: value,
+    };
+
+    expect(() => readFaucetConfig(env)).toThrow(/FAUCET_CLAIM_AMOUNT/);
+  });
 });
 
 describe('faucet endpoint', () => {
@@ -215,5 +245,60 @@ describe('faucet endpoint', () => {
       expect(body).not.toMatch(/SQLITE_BUSY/i);
     }
     expect(mint).toHaveBeenCalledTimes(50);
+  });
+});
+
+describe('faucet configurable claim amount', () => {
+  let directory: string;
+  let store: FaucetClaimStore;
+  let server: ReturnType<typeof createFaucetServer>;
+  let baseUrl: string;
+  const mint = jest.fn(async () => 'b'.repeat(64));
+
+  beforeEach(async () => {
+    directory = mkdtempSync(join(tmpdir(), 'cosmosvote-faucet-amount-'));
+    store = new FaucetClaimStore(join(directory, 'claims.sqlite'));
+    mint.mockClear();
+  });
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it('uses the amount configured via FAUCET_CLAIM_AMOUNT in the mint transaction', async () => {
+    const secret = Keypair.random().secret();
+    const keyPath = join(directory, 'faucet.key');
+    writeFileSync(keyPath, secret);
+
+    const config = readFaucetConfig({
+      FAUCET_SECRET_KEY_FILE: keyPath,
+      FAUCET_ALLOWED_ORIGIN: 'https://app.example',
+      FAUCET_DATABASE_PATH: join(directory, 'claims.sqlite'),
+      FAUCET_TOKEN_CONTRACT_ID: 'C'.repeat(56),
+      FAUCET_RPC_URL: 'https://soroban-testnet.stellar.org',
+      FAUCET_CLAIM_AMOUNT: '2500000000',
+    });
+    expect(config.amount).toBe(2_500_000_000n);
+
+    server = createFaucetServer(config, store, mint);
+    await new Promise<void>(resolve => server.listen(0, resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    const response = await fetch(`${baseUrl}/api/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: config.allowedOrigin },
+      body: JSON.stringify({ address: Keypair.random().publicKey() }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(mint).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ amount: 2_500_000_000n }),
+    );
   });
 });

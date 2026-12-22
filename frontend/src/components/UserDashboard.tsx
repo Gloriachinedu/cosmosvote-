@@ -18,6 +18,12 @@ interface Props {
 
 const VOTE_ICON: Record<string, string> = { Yes: '✅', No: '❌', Abstain: '⬜' };
 
+// Audit note (#593): UserDashboard.tsx contains no `<img>` elements.
+// All icons in this component are emoji characters rendered as text
+// (VOTE_ICON above and the 🔔 in the vote nudge), so they are exposed to
+// assistive technology via their text content rather than an `alt` attribute.
+// No image alt changes are required here.
+
 export function UserDashboard({
   walletAddress,
   tokenBalance,
