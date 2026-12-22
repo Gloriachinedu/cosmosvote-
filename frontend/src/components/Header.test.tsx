@@ -1,6 +1,13 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Header } from './Header';
+import { checkRpcReachability } from '../api';
+
+vi.mock('../api', () => ({
+  checkRpcReachability: vi.fn(),
+}));
+
+const mockedCheckRpcReachability = vi.mocked(checkRpcReachability);
 
 describe('Header', () => {
   const defaultProps = {
@@ -150,6 +157,132 @@ describe('Header', () => {
       
       fireEvent.keyDown(hamburger, { key: 'Enter' });
       // Menu behavior would be tested in integration/E2E tests
+    });
+  });
+
+  describe('RPC connection status (Issue #588)', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      mockedCheckRpcReachability.mockReset();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('shows connected status dot when checkRpcReachability resolves', async () => {
+      mockedCheckRpcReachability.mockResolvedValue(true);
+
+      render(<Header {...defaultProps} />);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(screen.getByLabelText(/RPC connected/i)).toBeInTheDocument();
+      expect(
+        screen.queryByText('RPC connection lost. Data may be stale.')
+      ).not.toBeInTheDocument();
+    });
+
+    it('shows disconnected status dot when checkRpcReachability rejects', async () => {
+      mockedCheckRpcReachability.mockRejectedValue(new Error('unreachable'));
+
+      render(<Header {...defaultProps} />);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(screen.getByLabelText(/RPC disconnected/i)).toBeInTheDocument();
+    });
+
+    it('shows the stale data banner when disconnected', async () => {
+      mockedCheckRpcReachability.mockRejectedValue(new Error('unreachable'));
+
+      render(<Header {...defaultProps} />);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(
+        screen.getByText('RPC connection lost. Data may be stale.')
+      ).toBeInTheDocument();
+    });
+
+    it('hides the banner when the dismiss button is clicked', async () => {
+      mockedCheckRpcReachability.mockRejectedValue(new Error('unreachable'));
+
+      render(<Header {...defaultProps} />);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const banner = screen.getByText('RPC connection lost. Data may be stale.');
+      expect(banner).toBeInTheDocument();
+
+      const dismissButton = screen.getByRole('button', { name: /dismiss/i });
+      fireEvent.click(dismissButton);
+
+      expect(
+        screen.queryByText('RPC connection lost. Data may be stale.')
+      ).not.toBeInTheDocument();
+    });
+
+    it('re-shows the banner after a new disconnect transition', async () => {
+      mockedCheckRpcReachability.mockRejectedValue(new Error('unreachable'));
+
+      render(<Header {...defaultProps} />);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const dismissButton = screen.getByRole('button', { name: /dismiss/i });
+      fireEvent.click(dismissButton);
+      expect(
+        screen.queryByText('RPC connection lost. Data may be stale.')
+      ).not.toBeInTheDocument();
+
+      // Reconnect on the next poll
+      mockedCheckRpcReachability.mockResolvedValue(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(screen.getByLabelText(/RPC connected/i)).toBeInTheDocument();
+
+      // Disconnect again on the following poll
+      mockedCheckRpcReachability.mockRejectedValue(new Error('unreachable'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+
+      expect(
+        screen.getByText('RPC connection lost. Data may be stale.')
+      ).toBeInTheDocument();
+    });
+
+    it('polls checkRpcReachability every 30 seconds', async () => {
+      mockedCheckRpcReachability.mockResolvedValue(true);
+
+      render(<Header {...defaultProps} />);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const initialCalls = mockedCheckRpcReachability.mock.calls.length;
+      expect(initialCalls).toBeGreaterThanOrEqual(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+
+      expect(mockedCheckRpcReachability.mock.calls.length).toBeGreaterThan(
+        initialCalls
+      );
     });
   });
 });

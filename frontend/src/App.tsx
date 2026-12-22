@@ -397,7 +397,7 @@ export default function App() {
       </header>
 
       <ErrorBoundary>
-        <main style={{ maxWidth: 900, margin: '0 auto', padding: '2rem 1rem' }}>
+        <main id="main-content" tabIndex={-1} style={{ maxWidth: 900, margin: '0 auto', padding: '2rem 1rem' }}>
 
           {/* ── Tab navigation ── */}
           <nav
