@@ -743,7 +743,27 @@ make lint
 | `make lint` | Run Clippy |
 | `make fmt` | Format code |
 | `make clean` | Remove build artifacts |
+| `make check` | Run all local pre-commit validations: lint, fmt-check, tests, TypeScript `tsc --noEmit`, and env example validation |
 | `make ci` | Full CI check |
+
+### Pre-push validation with `make check`
+
+Run `make check` before pushing to catch problems early. It runs every
+pre-commit validation in one go: `make lint`, `make fmt --check`, `make test`,
+TypeScript `tsc --noEmit`, and env example validation. CI uses `make ci`
+instead — `make check` is intended for local development.
+
+You can optionally wire `make check` into a Git pre-commit hook so it runs
+automatically on every commit:
+
+```bash
+cat > .git/hooks/pre-commit <<'EOF'
+#!/bin/sh
+set -e
+make check
+EOF
+chmod +x .git/hooks/pre-commit
+```
 
 ---
 

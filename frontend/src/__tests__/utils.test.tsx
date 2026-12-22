@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { formatTokenAmount, sanitizeWalletMessage } from '../utils';
+import MyVotes from '../components/MyVotes';
 
 describe('formatTokenAmount', () => {
   it('formats integer amounts with no decimals', () => {
@@ -178,5 +179,36 @@ describe('proposal list memoisation', () => {
     expect(filterSpy).toHaveBeenCalledTimes(3);
     const passedTitles = screen.getAllByTestId('proposal').map((el) => el.textContent);
     expect(passedTitles).toEqual(['Beta treasury']);
+  });
+});
+
+// --- MyVotes empty state rendering (issue #612) ---
+
+describe('MyVotes empty state', () => {
+  const EMPTY_MESSAGE = "You haven't voted on any proposals yet.";
+
+  it('renders the empty state when there are no proposals and no votes', () => {
+    const { container } = render(
+      <MyVotes proposals={[]} votedMap={new Map()} decimals={7} loading={false} />,
+    );
+
+    expect(screen.getByText(EMPTY_MESSAGE)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain(EMPTY_MESSAGE);
+    expect(container).toMatchSnapshot();
+  });
+
+  it('renders the empty state when proposals exist but votedMap is empty', () => {
+    const proposals = [
+      { id: 1, title: 'Alpha upgrade', status: 'active' },
+      { id: 2, title: 'Beta treasury', status: 'passed' },
+    ];
+
+    const { container } = render(
+      <MyVotes proposals={proposals} votedMap={new Map()} decimals={7} loading={false} />,
+    );
+
+    expect(screen.getByText(EMPTY_MESSAGE)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain(EMPTY_MESSAGE);
+    expect(container).toMatchSnapshot();
   });
 });

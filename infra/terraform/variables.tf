@@ -96,3 +96,28 @@ variable "enforce_admins" {
   type        = bool
   default     = true
 }
+
+variable "registry_keep_last_tags" {
+  description = <<-EOT
+    Number of most recent tagged images to keep per container registry repository.
+    Older tagged images beyond this count are expired by the ECR lifecycle policy.
+  EOT
+  type        = number
+  default     = 10
+  validation {
+    condition     = var.registry_keep_last_tags >= 1
+    error_message = "registry_keep_last_tags must be at least 1."
+  }
+}
+
+variable "registry_untagged_expiry_days" {
+  description = <<-EOT
+    Number of days after which untagged images are expired by the ECR lifecycle policy.
+  EOT
+  type        = number
+  default     = 7
+  validation {
+    condition     = var.registry_untagged_expiry_days >= 1
+    error_message = "registry_untagged_expiry_days must be at least 1."
+  }
+}

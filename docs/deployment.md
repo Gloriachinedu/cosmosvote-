@@ -110,3 +110,40 @@ Set the `TEAM_WEBHOOK_URL` repository secret (**Settings → Secrets and
 variables → Actions**) to the team webhook endpoint. When the gate fails, the
 workflow sends a notification containing the failing run URL so the team can
 investigate before retrying the deployment.
+
+---
+
+## Container Registry Cleanup Policy
+
+CI pushes a Docker image to the container registry on every build. Without a
+cleanup policy the registry accumulates thousands of old tags, consuming
+storage and increasing costs.
+
+The cleanup policy is defined as code in `infra/terraform/main.tf` as an ECR
+lifecycle policy attached to the application repository:
+
+- **Keep the last 10 tagged images** per repository — older tagged images are
+  expired automatically.
+- **Delete untagged images after 7 days** — dangling layers left behind by
+  overwritten tags are removed.
+
+The policy is parameterised by two Terraform variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `registry_keep_last_tags` | `10` | Number of most recent tagged images to retain per repository |
+| `registry_untagged_expiry_days` | `7` | Days after which untagged images are deleted |
+
+### Applying the policy
+
+```bash
+cd infra/terraform
+terraform init
+terraform plan  -var="registry_keep_last_tags=10" -var="registry_untagged_expiry_days=7"
+terraform apply -var="registry_keep_last_tags=10" -var="registry_untagged_expiry_days=7"
+```
+
+Override the variables (via `-var`, `terraform.tfvars`, or `TF_VAR_*`
+environment variables) if a different retention window is required. The
+lifecycle policy is evaluated by the registry on a daily schedule, so expired
+images are removed within 24 hours of becoming eligible.
