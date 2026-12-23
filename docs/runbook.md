@@ -536,3 +536,257 @@ For all P0 incidents, open a private GitHub security advisory immediately:
 **GitHub repo → Security → Advisories → New draft advisory.**
 
 See also: [docs/security/threat-model.md](./security/threat-model.md) | [SECURITY.md](../SECURITY.md)
+
+---
+
+## On-Call Runbook
+
+This section is the first thing to open when an alert wakes you up. It maps every alert defined in [`monitoring/alerts.yml`](../monitoring/alerts.yml) to a response procedure, and then walks through the three most common real-world scenarios in detail.
+
+> **Review requirement:** this runbook is only considered complete once it has been **reviewed and validated by at least one other team member** (a dry-run walkthrough of each procedure is recommended). Record the reviewer and date in the PR that updates this section.
+
+### How to use this runbook
+
+Every alert follows the same four-step shape:
+
+1. **Acknowledge** — claim the alert in Grafana / PagerDuty so the team knows it is being handled, and note the start time.
+2. **Diagnose** — confirm the alert is real (not a monitoring artefact) and identify the failing component.
+3. **Remediate** — apply the documented fix, or the safest mitigation (usually pausing the contract, see [Section 1](#1-pause-the-contract)).
+4. **Escalate** — if the fix is not effective within the SLA window, or the incident is P0/P1, page the escalation contacts listed under [Incident Response](#incident-response).
+
+Background on the metrics, dashboards and alert thresholds lives in [docs/monitoring.md](./monitoring.md).
+
+### Alert → procedure index
+
+| Alert | Source | Severity | Procedure |
+|-------|--------|----------|-----------|
+| `HighRpcLatency` | `monitoring/alerts.yml` | P1 | [A-1](#a-1--highrpclatency) |
+| `HighRpcErrorRate` | `monitoring/alerts.yml` | P1 | [A-2](#a-2--highrpcerrorrate) |
+| `EventPollingLag` | `monitoring/alerts.yml` | P1 | [A-3](#a-3--eventpollinglag) |
+| `RpcTargetDown` | `monitoring/alerts.yml` | P0 | [A-4](#a-4--rpctargetdown) |
+| `NoProposalsFinalised` | `monitoring/alerts.yml` | P1 | [A-5](#a-5--noproposalsfinalised) |
+| `HighFaucetErrorRate` | `monitoring/alerts.yml` | P1 | [A-6](#a-6--highfauceterrorrate) |
+| `SUSPICIOUS_ADMIN_CHANGES` | monitor anomaly | P0 | [A-7](#a-7--suspicious_admin_changes) |
+| `LARGE_TOKEN_TRANSFER` | monitor anomaly | P1 | [A-8](#a-8--large_token_transfer) |
+| `RAPID_VOTE_BURST` | monitor anomaly | P1 | [A-9](#a-9--rapid_vote_burst) |
+| `PROPOSAL_CANCELLED` | monitor anomaly | P2 | [A-10](#a-10--proposal_cancelled) |
+| `CONTRACT_PAUSED` | monitor anomaly | P1 | [A-11](#a-11--contract_paused) |
+| `TOKEN_MINTED` | monitor anomaly | P2 | [A-12](#a-12--token_minted) |
+
+---
+
+### A-1 — `HighRpcLatency`
+
+**Meaning:** the Soroban RPC endpoint is responding slowly (p95 latency above the configured threshold), which degrades the frontend and delays the keeper.
+
+- **Acknowledge:** claim the alert; note the first-firing timestamp.
+- **Diagnose:** check the Grafana RPC latency panel and the Stellar status page (https://stellarstatus.com). Run a direct health probe:
+  ```bash
+  curl -s -X POST "$STELLAR_RPC_URL" -H "Content-Type: application/json" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}'
+  ```
+  Determine whether the latency is network-wide or specific to our endpoint.
+- **Remediate:** if the latency is specific to our endpoint, fail over to the backup RPC endpoint and restart the frontend, notification service and keeper (see [IR-3](#ir-3--denial-of-service-against-rpc), steps 3–6). If it is network-wide, wait and monitor.
+- **Escalate:** if latency remains above threshold for > 30 minutes, or users report failed transactions, escalate to the on-call lead and post a status update.
+
+### A-2 — `HighRpcErrorRate`
+
+**Meaning:** the RPC endpoint is returning a high rate of HTTP 5xx or JSON-RPC errors.
+
+- **Acknowledge:** claim the alert; note the error rate and affected methods from the Grafana panel.
+- **Diagnose:** inspect the notification service and keeper logs for the failing method names. Probe the endpoint directly (same `curl` as A-1) and check https://stellarstatus.com.
+- **Remediate:** switch to the backup RPC endpoint and restart dependent services (see [IR-3](#ir-3--denial-of-service-against-rpc)). If errors are caused by a specific method, confirm the contract ID and network passphrase are correct in the environment.
+- **Escalate:** if the error rate stays above threshold for > 15 minutes after failover, escalate as P1 and notify users.
+
+### A-3 — `EventPollingLag`
+
+**Meaning:** the notification service is falling behind the chain head — events (proposal created, vote cast, finalised) are not being delivered in near real time.
+
+- **Acknowledge:** claim the alert; note the lag in ledgers/seconds.
+- **Diagnose:** check the notification service logs for repeated `fetch` failures or timeouts. Confirm the service is running and pointed at the correct `STELLAR_RPC_URL` and contract ID. Check whether the lag correlates with an RPC incident (A-1/A-2).
+- **Remediate:** restart the notification service; if the lag is caused by RPC degradation, fail over the endpoint first. If the service is stuck on a bad cursor, restart it so it resumes polling from the correct ledger.
+- **Escalate:** if lag exceeds the SLA window or events are being dropped, escalate to the on-call lead and document the missed ledger range.
+
+### A-4 — `RpcTargetDown`
+
+**Meaning:** the RPC endpoint is completely unreachable (scrape target down). This is a P0 — the frontend cannot read state and the keeper cannot finalise.
+
+- **Acknowledge:** claim the alert immediately; this is P0.
+- **Diagnose:** confirm with a direct probe (A-1 `curl`). Check https://stellarstatus.com for a network-wide outage. Check whether the failure is DNS, TLS, or the endpoint itself.
+- **Remediate:** fail over to the backup RPC endpoint immediately and restart the frontend, notification service and keeper (see [IR-3](#ir-3--denial-of-service-against-rpc)). If no backup is configured, stand up a self-hosted RPC node or use the public endpoint for the network.
+- **Escalate:** escalate to the on-call lead and security lead immediately (P0, 1-hour first-response SLA). Notify users if the outage exceeds 15 minutes.
+
+### A-5 — `NoProposalsFinalised`
+
+**Meaning:** proposals that should have been finalised have not been — the keeper is not calling `finalise`, or the calls are failing.
+
+- **Acknowledge:** claim the alert; note which proposals are overdue.
+- **Diagnose:** check the keeper service logs for errors. Query the overdue proposal to confirm its status and end time:
+  ```bash
+  stellar contract invoke --id "$GOVERNANCE_CONTRACT_ID" \
+    --rpc-url "$STELLAR_RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE" \
+    -- get_proposal --proposal_id <ID>
+  ```
+  Check whether the keeper is running, has the right key, and can reach the RPC.
+- **Remediate:** restart the keeper service. If the keeper is down or misconfigured, run the finalisation manually (see [Scenario C](#scenario-c--keeper-missed-finalisations)). If the contract is paused, unpause it first.
+- **Escalate:** if proposals remain unfinalised after a manual finalisation attempt, escalate to the on-call lead — vote outcomes are being delayed for users.
+
+### A-6 — `HighFaucetErrorRate`
+
+**Meaning:** the testnet faucet is returning a high rate of errors — usually because its database or storage is full.
+
+- **Acknowledge:** claim the alert; note the error rate and error type from the faucet logs.
+- **Diagnose:** inspect the faucet service logs and check disk/database usage (see [Scenario B](#scenario-b--faucet-db-full)).
+- **Remediate:** free space / prune the faucet database, then restart the faucet service. If the faucet is rate-limited upstream, confirm the upstream quota.
+- **Escalate:** if the faucet cannot be restored within the SLA window, escalate to the on-call lead and post a notice that testnet tokens are temporarily unavailable.
+
+### A-7 — `SUSPICIOUS_ADMIN_CHANGES`
+
+**Meaning:** the monitor detected an admin change (`transfer_admin`, `accept_admin`, or similar) that was not expected.
+
+- **Acknowledge:** claim the alert immediately; treat as P0 until proven benign.
+- **Diagnose:** identify the transaction and signer from the event stream:
+  ```bash
+  stellar events --network mainnet --contract-id "$GOVERNANCE_CONTRACT_ID" \
+    --start-ledger <RECENT_LEDGER>
+  ```
+  Confirm with the team whether the change was planned (e.g. a scheduled key rotation).
+- **Remediate:** if the change was **not** authorised, follow [IR-1 — Admin Key Compromise](#ir-1--admin-key-compromise) immediately, starting with pausing the contract.
+- **Escalate:** escalate to the security lead immediately (P0). Do not unpause until the new admin is verified.
+
+### A-8 — `LARGE_TOKEN_TRANSFER`
+
+**Meaning:** the monitor detected an unusually large token transfer.
+
+- **Acknowledge:** claim the alert; note the amount, sender and recipient.
+- **Diagnose:** confirm the transfer on-chain via the event stream and check whether it corresponds to a known treasury or distribution operation.
+- **Remediate:** if the transfer is unexpected, pause the contract as a precaution and preserve state. If it is expected (e.g. a scheduled distribution), annotate the alert and close it.
+- **Escalate:** if the transfer is unexplained, escalate to the security lead as P1 (P0 if funds appear to be draining).
+
+### A-9 — `RAPID_VOTE_BURST`
+
+**Meaning:** an abnormal burst of votes was cast in a short window — possible sybil or scripted voting.
+
+- **Acknowledge:** claim the alert; note the proposal ID and vote count.
+- **Diagnose:** inspect the voters and vote weights in the event stream. Check whether the burst comes from a single address or a cluster, and whether it is within normal governance activity.
+- **Remediate:** if the burst looks malicious, pause the contract and preserve the vote records. Do **not** cancel the proposal until the security lead has reviewed it.
+- **Escalate:** escalate to the security lead as P1 if manipulation is suspected.
+
+### A-10 — `PROPOSAL_CANCELLED`
+
+**Meaning:** a proposal was cancelled — either by the admin or by the proposer.
+
+- **Acknowledge:** claim the alert; note the proposal ID and canceller.
+- **Diagnose:** confirm the canceller address and whether the cancellation was expected (e.g. a proposer withdrawing their own proposal).
+- **Remediate:** if the cancellation was unauthorised, treat as an admin compromise and follow [IR-1](#ir-1--admin-key-compromise). Otherwise, notify the proposer and close the alert.
+- **Escalate:** escalate to the on-call lead if the cancellation was not expected; escalate to the security lead if it appears malicious.
+
+### A-11 — `CONTRACT_PAUSED`
+
+**Meaning:** the governance contract was paused.
+
+- **Acknowledge:** claim the alert; note who paused it and when.
+- **Diagnose:** confirm the pauser address and whether the pause was planned (e.g. a deployment or upgrade, see [Section 5](#5-deploy-a-new-contract-version)).
+- **Remediate:** if the pause was planned, no action is needed — unpause when the deployment completes. If the pause was **not** planned, treat it as a potential admin compromise and follow [IR-1](#ir-1--admin-key-compromise).
+- **Escalate:** escalate to the security lead if the pause was unexpected.
+
+### A-12 — `TOKEN_MINTED`
+
+**Meaning:** new governance tokens were minted.
+
+- **Acknowledge:** claim the alert; note the amount and recipient.
+- **Diagnose:** confirm whether the mint corresponds to a known distribution or treasury operation.
+- **Remediate:** if the mint is unexpected, pause the contract and preserve state. If expected, annotate and close the alert.
+- **Escalate:** escalate to the security lead if the mint is unexplained — unexpected supply changes can alter vote outcomes.
+
+---
+
+### Scenario A — RPC down
+
+Use this when `RpcTargetDown`, `HighRpcErrorRate` or `HighRpcLatency` fires, or when users report that proposals will not load.
+
+1. **Confirm** the outage with a direct probe:
+   ```bash
+   curl -s -X POST "$STELLAR_RPC_URL" -H "Content-Type: application/json" \
+     -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}'
+   ```
+2. **Check** https://stellarstatus.com for a network-wide incident.
+3. **Fail over** to the backup endpoint by updating `STELLAR_RPC_URL` and `VITE_STELLAR_RPC_URL` in the deployment environment.
+4. **Restart** the frontend, notification service and keeper so they pick up the new endpoint:
+   ```bash
+   docker compose restart notification keeper
+   ```
+5. **Verify** proposals load and the keeper resumes finalising.
+6. **Notify** users if the outage lasted more than 15 minutes.
+7. **Document** start/end time, root cause and the endpoint used in a GitHub issue or postmortem.
+
+Full procedure: [IR-3 — Denial of Service Against RPC](#ir-3--denial-of-service-against-rpc).
+
+### Scenario B — Faucet DB full
+
+Use this when `HighFaucetErrorRate` fires or the faucet stops dispensing testnet tokens.
+
+1. **Confirm** the cause by checking the faucet logs and disk/database usage on the faucet host:
+   ```bash
+   df -h
+   # and, for a SQLite-backed faucet, check the database file size
+   ls -lh <faucet-db-path>
+   ```
+2. **Stop** the faucet service to prevent further writes:
+   ```bash
+   docker compose stop faucet
+   ```
+3. **Free space** — prune old request records (keep at least the last 7 days for abuse investigation) or expand the volume. Take a backup of the database file before pruning.
+4. **Restart** the faucet and confirm it dispenses a test token successfully.
+5. **Verify** the `HighFaucetErrorRate` alert clears in Grafana.
+6. **Escalate** to the on-call lead if the database cannot be pruned safely or the volume cannot be expanded; post a notice that testnet tokens are temporarily unavailable.
+
+### Scenario C — Keeper missed finalisations
+
+Use this when `NoProposalsFinalised` fires or a proposal remains `Active` past its end time.
+
+1. **Identify** the overdue proposals and confirm their status:
+   ```bash
+   stellar contract invoke --id "$GOVERNANCE_CONTRACT_ID" \
+     --rpc-url "$STELLAR_RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE" \
+     -- get_proposal --proposal_id <ID>
+   ```
+2. **Check** the keeper service is running and its logs show no repeated errors:
+   ```bash
+   docker compose logs --tail=200 keeper
+   ```
+3. **Restart** the keeper:
+   ```bash
+   docker compose restart keeper
+   ```
+4. **Finalise manually** if the keeper does not catch up within a few minutes (admin or keeper key):
+   ```bash
+   stellar contract invoke \
+     --id "$GOVERNANCE_CONTRACT_ID" \
+     --source "$STELLAR_SECRET_KEY" \
+     --rpc-url "$STELLAR_RPC_URL" \
+     --network-passphrase "$NETWORK_PASSPHRASE" \
+     -- finalise \
+     --proposal_id <ID>
+   ```
+5. **Verify** the proposal status is now `Finalised` (or `Executed`) and the `NoProposalsFinalised` alert clears.
+6. **Escalate** to the on-call lead if manual finalisation fails — check whether the contract is paused ([Section 1](#1-pause-the-contract)) or the RPC is degraded (Scenario A).
+
+---
+
+### On-Call Quick Reference
+
+| Alert / scenario | First action | Section |
+|------------------|-------------|---------|
+| `RpcTargetDown` / RPC down | Fail over to backup RPC | [Scenario A](#scenario-a--rpc-down) |
+| `HighRpcLatency` / `HighRpcErrorRate` | Probe endpoint, check status page | [A-1](#a-1--highrpclatency), [A-2](#a-2--highrpcerrorrate) |
+| `EventPollingLag` | Restart notification service | [A-3](#a-3--eventpollinglag) |
+| `NoProposalsFinalised` / keeper missed finalisations | Restart keeper, finalise manually | [Scenario C](#scenario-c--keeper-missed-finalisations) |
+| `HighFaucetErrorRate` / faucet DB full | Prune faucet DB, restart faucet | [Scenario B](#scenario-b--faucet-db-full) |
+| `SUSPICIOUS_ADMIN_CHANGES` | Pause contract, follow IR-1 | [A-7](#a-7--suspicious_admin_changes) |
+| `LARGE_TOKEN_TRANSFER` / `TOKEN_MINTED` | Verify on-chain, pause if unexpected | [A-8](#a-8--large_token_transfer), [A-12](#a-12--token_minted) |
+| `RAPID_VOTE_BURST` | Inspect voters, pause if malicious | [A-9](#a-9--rapid_vote_burst) |
+| `PROPOSAL_CANCELLED` | Confirm canceller | [A-10](#a-10--proposal_cancelled) |
+| `CONTRACT_PAUSED` | Confirm pauser and intent | [A-11](#a-11--contract_paused) |
+
+See also: [docs/monitoring.md](./monitoring.md) | [monitoring/alerts.yml](../monitoring/alerts.yml)

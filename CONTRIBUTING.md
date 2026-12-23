@@ -108,6 +108,46 @@ Open a GitHub Discussion or Issue tagged `enhancement`. Describe the use case an
 - [ ] `make fmt`, `make lint`, and `make test` pass
 - [ ] Platform-specific setup notes in `docs/GETTING_STARTED.md` are updated if the change affects local development on macOS, Linux, or Windows/WSL2
 
+## Code Review Checklist
+
+Reviewers should use the [Pull Request Template](.github/pull_request_template.md)
+when reviewing every PR. The template is pre-filled automatically when a PR is
+opened and mirrors the checklist below. Reviewers are expected to verify each
+item against the diff and leave a comment if something is missing.
+
+### General (all PRs)
+
+- [ ] **Tests added or updated** — new features include tests; bug fixes include a regression test
+- [ ] **Documentation updated** — README, `docs/`, and inline doc comments reflect public API or behavior changes
+- [ ] **No hardcoded secrets** — no keys, tokens, passwords, or private keys in code, tests, or config; read them from environment variables
+- [ ] **Error handling** — fallible paths return `Result<T, ContractError>` (Rust) or handle errors explicitly (TypeScript); no `unwrap()` / `expect()` in contract code
+- [ ] **CHANGELOG.md updated** under `[Unreleased]` for user-facing changes
+- [ ] `make fmt`, `make lint`, and `make test` pass locally and in CI
+
+### Frontend (`frontend/`)
+
+- [ ] **Accessibility** — interactive elements are keyboard reachable, have accessible names/labels, and meet WCAG AA contrast; run the a11y checks in the frontend test suite
+- [ ] TypeScript type-checks (`npm run type-check`) and lints (`npm run lint`) with zero warnings
+- [ ] No `any`; exported functions have explicit return types
+- [ ] New dependencies pass `npm run license-check`
+
+### Contracts (`contracts/`)
+
+- [ ] **Gas cost** — new or changed entry points avoid unnecessary storage reads/writes, loops over unbounded collections, and redundant cross-contract calls; note any gas impact in the PR description
+- [ ] Authorization is enforced on privileged entry points (`require_auth()`)
+- [ ] Input validation is implemented for all new functions
+- [ ] Every new `ContractError` variant has a test in `error_coverage_tests.rs` asserting its exact numeric code
+- [ ] Error code snapshot (`error_codes.snap`) regenerated if discriminants changed
+- [ ] Property tests added or updated for contract invariants
+- [ ] Events emitted for relevant state changes
+
+### Other codebase areas
+
+- [ ] **Backend** — API changes are documented and covered by tests
+- [ ] **Keeper service** (`keeper-service/`) — job logic changes include tests and safe error handling
+- [ ] **Notification service** (`notification-service/`) — delivery logic changes include tests and do not log secrets
+- [ ] **Docs** (`docs/`) — links resolve and platform notes in `docs/GETTING_STARTED.md` are updated if local development is affected
+
 ## Pull Request Requirements
 
 - [ ] All tests pass (`make test`)
@@ -117,6 +157,7 @@ Open a GitHub Discussion or Issue tagged `enhancement`. Describe the use case an
 - [ ] Bug fixes include a regression test
 - [ ] Documentation updated if public API changed
 - [ ] CHANGELOG.md updated under `[Unreleased]`
+- [ ] PR description follows the [Pull Request Template](.github/pull_request_template.md) and the [Code Review Checklist](#code-review-checklist) above
 
 ## Branch Protection Rules
 
@@ -314,6 +355,7 @@ updated stuff
 - Link the relevant issue with `Closes #<number>` in the PR description.
 - Keep PRs focused — one issue or feature per PR.
 - Self-review your diff before requesting review.
+- Fill out the [Pull Request Template](.github/pull_request_template.md) — it is loaded automatically when you open a PR and covers the [Code Review Checklist](#code-review-checklist).
 - Ensure `make fmt`, `make lint`, and `make test` all pass locally before pushing.
 - If you develop on macOS or Windows/WSL2, confirm your environment matches the
   prerequisites in [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) and note
