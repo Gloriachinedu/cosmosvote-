@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    contract, contractimpl, testutils::{Address as _, Ledger, Events}, Address, Env, String, Symbol, vec, IntoVal, BytesN, Val
+    contract, contractimpl, testutils::{Address as _, Ledger, Events, MockAuth, MockAuthInvoke}, Address, Env, String, Symbol, vec, IntoVal, BytesN, Val
 };
 
 use crate::{
@@ -836,6 +836,47 @@ fn test_finalise_passed() {
     gov.finalise(&id);
     let updated = gov.get_proposal(&id);
     assert_eq!(updated.state, ProposalState::Passed);
+}
+
+/// Issue #610: `finalise()` is permissionless. Any address (e.g. a keeper bot)
+/// may finalise a proposal once voting has ended; the caller does not need to
+/// be the proposer or the admin, and no authorization is required.
+#[test]
+fn test_finalise_is_permissionless_for_non_proposer_non_admin() {
+    let env = Env::default();
+    let (gov, _, admin, proposer, _) = setup(&env);
+    let id = gov.create_proposal(
+        &proposer,
+        &String::from_str(&env, "Permissionless finalise"),
+        &String::from_str(&env, "Finalised by an arbitrary third party"),
+        &5_000_000i128,
+        &604_800u64,
+        &None,
+        &None,
+        &vec![&env],
+    );
+    gov.cast_vote(&proposer, &id, &Vote::Yes);
+    env.ledger().set_timestamp(gov.get_proposal(&id).end_time + 1);
+
+    // `finalise()` takes no caller argument, so supply only the keeper's
+    // authorization: a proposer or admin auth requirement would fail here.
+    let keeper = Address::generate(&env);
+    assert_ne!(keeper, proposer);
+    assert_ne!(keeper, admin);
+    gov.mock_auths(&[MockAuth {
+        address: &keeper,
+        invoke: &MockAuthInvoke {
+            contract: &gov.address,
+            fn_name: "finalise",
+            args: (id,).into_val(&env),
+            sub_invokes: &[],
+        },
+    }])
+    .finalise(&id);
+
+    // No address was asked to authorize the call.
+    assert!(env.auths().is_empty());
+    assert_eq!(gov.get_proposal(&id).state, ProposalState::Passed);
 }
 
 #[test]

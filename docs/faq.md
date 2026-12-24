@@ -123,6 +123,20 @@ A: Simulation runs the transaction locally against the current ledger state befo
 
 Check the error code in the simulation response for the exact reason.
 
+### Why am I getting `VotingStillOpen` when finalising?
+
+You called `finalise()` before the proposal's voting period ended. A proposal can only be finalized once the ledger timestamp is strictly past its `end_time`, even if quorum has already been met.
+
+To fix it, read `end_time` (a Unix timestamp in seconds) from the proposal, wait until it has passed, and try again:
+```bash
+stellar contract invoke --id "$GOVERNANCE_CONTRACT_ID" \
+  -- get_proposal --proposal_id <ID>
+```
+
+After `end_time`, `finalise()` is permissionless: anyone can call it, not just the proposer or admin.
+
+See [`VotingStillOpen` in the error reference](./errors.md#votingstillopen--code-24) for details.
+
 ---
 
 ## Quorum and Voting Results

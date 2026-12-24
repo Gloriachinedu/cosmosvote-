@@ -46,9 +46,9 @@ use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, String, Vec};
 
 use events::GovernanceEvents;
 use storage::GovernanceStorage;
-use types::{ContractError, ContractState, GovernanceConfig, Proposal, ProposalState, TreasuryAction, VoteRecord};
+use types::{ContractState, GovernanceConfig, Proposal, ProposalState, TreasuryAction, VoteRecord};
 
-pub use types::Vote;
+pub use types::{ContractError, Vote};
 
 // ---------------------------------------------------------------------------
 // Token interface (cross-contract call)
