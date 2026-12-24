@@ -128,6 +128,11 @@ If the automated workflow is unavailable, cut a release by hand:
 
 ## [Unreleased]
 
+### Added
+
+- Governance `ping` health-check query, used by the keeper service and state inspector (#623)
+- Signed commit enforcement for `main` and `release/*` via Terraform and CI (#624)
+
 ---
 
 ## [1.0.0] — 2026-05-17

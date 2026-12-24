@@ -125,6 +125,7 @@ The `main` branch is protected. Direct pushes to `main` are disabled. To merge c
 - **Require approvals:** At least 1 review approval is required.
 - **Require status checks to pass before merging:** CI checks (build, test, lint) must pass.
 - **Do not allow bypassing the above settings:** Administrators must also follow these rules.
+- **Require signed commits:** Commits on `main` and `release/*` must have a verified signature. See [Signing Commits](#signing-commits).
 - **Restrict force pushes:** Force pushes to `main` are not allowed.
 
 ### Enabling Branch Protection (For Admins)
@@ -135,8 +136,33 @@ To configure these rules via GitHub repository settings:
 4. Check **Require a pull request before merging**, and set **Require approvals** to 1.
 5. Check **Require status checks to pass before merging** and require your CI checks.
 6. Check **Do not allow bypassing the above settings**.
-7. Ensure **Allow force pushes** is unchecked.
-8. Click **Create** or **Save changes**.
+7. Check **Require signed commits** (after all maintainers have set up signing), and repeat for `release/*`.
+8. Ensure **Allow force pushes** is unchecked.
+9. Click **Create** or **Save changes**.
+
+## Signing Commits
+
+1. Generate a key, using an email verified on your GitHub account:
+   ```bash
+   gpg --full-generate-key
+   ```
+2. Find the key ID (the part after `rsa4096/` or `ed25519/`):
+   ```bash
+   gpg --list-secret-keys --keyid-format=long
+   ```
+3. Export the public key and add it under GitHub **Settings** > **SSH and GPG keys** > **New GPG key**:
+   ```bash
+   gpg --armor --export <KEY_ID>
+   ```
+4. Tell Git to sign every commit:
+   ```bash
+   git config --global user.signingkey <KEY_ID>
+   git config --global commit.gpgsign true
+   ```
+5. Check your latest commit with `git log --show-signature -1`. It should show **Verified** on GitHub after pushing.
+
+If signing fails with `Inappropriate ioctl for device`, run `export GPG_TTY=$(tty)`.
+To sign commits already on your branch, run `git rebase --force-rebase --gpg-sign upstream/main` and force-push the branch.
 
 ## License Compliance
 

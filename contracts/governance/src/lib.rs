@@ -42,7 +42,7 @@ mod error_coverage_tests;
 #[cfg(test)]
 mod quorum_tests;
 
-use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, String, Vec};
+use soroban_sdk::{contract, contractimpl, panic_with_error, Address, BytesN, Env, String, Vec};
 
 use events::GovernanceEvents;
 use storage::GovernanceStorage;
@@ -1051,6 +1051,21 @@ impl GovernanceContract {
     /// Returns `true` if the contract is currently paused.
     pub fn is_paused(env: Env) -> bool {
         GovernanceStorage::paused(&env)
+    }
+
+    /// Lightweight liveness check. Read-only; requires no auth.
+    ///
+    /// Returns `true` if the contract is initialized and not paused, and
+    /// `false` if it is initialized but paused.
+    ///
+    /// # Errors
+    /// Fails with [`ContractError::NotInitialized`] if the contract has not been
+    /// initialized, so callers can tell that apart from a paused contract.
+    pub fn ping(env: Env) -> bool {
+        if GovernanceStorage::contract_state(&env) != ContractState::Ready {
+            panic_with_error!(&env, ContractError::NotInitialized);
+        }
+        !GovernanceStorage::paused(&env)
     }
 
     /// Returns the vote-concentration circuit breaker threshold in basis points.
