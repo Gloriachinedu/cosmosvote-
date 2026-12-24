@@ -818,6 +818,8 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md). Quick checklist:
 - [Soroban Documentation](https://soroban.stellar.org/)
 - [Soroban SDK](https://docs.rs/soroban-sdk/)
 - [SEP-41 Token Standard](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0041.md)
+- [DAO Operator Guide](./docs/operator-guide.md)
+- [Error Reference](./docs/errors.md)
 - [Architecture Decision Records](./docs/adr/)
 - [Security Documentation](./docs/security/)
 - [Notification Service](./docs/notification-service.md)

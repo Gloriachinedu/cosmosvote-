@@ -406,8 +406,6 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
         style={{ background: '#fff', borderRadius: 12, padding: '2rem', maxWidth: 600, width: '90%', maxHeight: '80vh', overflowY: 'auto' }}
         onClick={e => e.stopPropagation()}
       >
-        {/* Skeleton pulse animation */}
-        <style>{`@keyframes pulse{0%,100%{background-position:100% 50%}50%{background-position:0% 50%}}`}</style>
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1rem' }}>
           <h2 id="proposal-dialog-title" style={{ margin: 0 }}>
@@ -606,13 +604,11 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                     {[100, 80].map(w => (
                       <div
                         key={w}
+                        className="motion-skeleton-line"
                         style={{
                           height: 12,
                           width: `${w}%`,
-                          background: 'linear-gradient(90deg,#e0e7ff 25%,#c7d2fe 50%,#e0e7ff 75%)',
-                          backgroundSize: '200% 100%',
                           borderRadius: 4,
-                          animation: 'pulse 1.4s ease-in-out infinite',
                         }}
                       />
                     ))}

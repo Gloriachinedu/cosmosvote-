@@ -11,6 +11,12 @@ A: The token contract is SEP-41 compatible.
 **Q: Can I use an existing token instead of deploying the CosmosVote token?**
 A: Yes. The governance contract accepts any SEP-41-compatible token address at initialization.
 
+**Q: What does a contract error code mean?**
+A: See the [Error Reference](./errors.md) for every code, its cause, and how to resolve it.
+
+**Q: I run a DAO and am not a developer. Where do I start?**
+A: Read the [DAO Operator Guide](./operator-guide.md).
+
 ## Proposals
 
 **Q: Who can create a proposal?**

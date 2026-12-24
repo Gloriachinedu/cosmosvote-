@@ -40,6 +40,15 @@ jobs:
       - name: Validate .env.example documentation
         run: bash scripts/check_env_example.sh
 
+  # Issue #621: docs/errors.md and frontend/src/errors.ts must match types.rs.
+  error-docs:
+    name: Error Docs Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Validate error documentation against types.rs
+        run: node scripts/check_error_docs.js
+
   fmt:
     name: Formatting
     runs-on: ubuntu-latest
@@ -574,6 +583,7 @@ jobs:
     needs:
       - secret-scan
       - env-check
+      - error-docs
       - fmt
       - lint
       - test
@@ -600,6 +610,7 @@ jobs:
           for job_result in \
             "Secrets Scan:${{ needs.secret-scan.result }}" \
             "Env Example Check:${{ needs.env-check.result }}" \
+            "Error Docs Check:${{ needs.error-docs.result }}" \
             "Formatting:${{ needs.fmt.result }}" \
             "Clippy:${{ needs.lint.result }}" \
             "Tests:${{ needs.test.result }}" \
