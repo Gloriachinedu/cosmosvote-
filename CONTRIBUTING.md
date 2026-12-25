@@ -131,6 +131,7 @@ The templates in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) prompt for
 - [ ] Bug fixes include a regression test
 - [ ] Any new `BREAKING CHANGE` entry in `CHANGELOG.md` includes a corresponding `regression`-tagged test (runnable via `cargo test regression`) in the same PR
 - [ ] Documentation updated if public API changed
+- [ ] `docs/system-architecture.md` updated if service interactions, protocols, or data flows changed
 - [ ] CHANGELOG.md updated under `[Unreleased]`
 
 ## Changelog
