@@ -1,5 +1,11 @@
+import { randomUUID } from 'crypto';
 import { loadEnv } from './env';
-import { initErrorTracking, flushErrorTracking } from './errorTracking';
+import {
+  initErrorTracking,
+  flushErrorTracking,
+  captureError,
+  setErrorTrackingRequestContext,
+} from './errorTracking';
 import { createHealthServer } from './health';
 import { NotificationService } from './notificationService';
 import { logger } from './logger';

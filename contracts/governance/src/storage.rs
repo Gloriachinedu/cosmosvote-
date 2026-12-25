@@ -124,6 +124,11 @@ impl GovernanceStorage {
         env.storage().instance().set(&InstanceKey::Admin, v);
     }
 
+    /// Returns the pending admin address for an in-progress two-step admin
+    /// transfer, or `None` when no transfer is in progress.
+    ///
+    /// Backs the `get_pending_admin` query so the pending admin can verify
+    /// they are expected to call `accept_admin()`.
     pub fn pending_admin(env: &Env) -> Option<Address> {
         env.storage().instance().get(&InstanceKey::PendingAdmin)
     }

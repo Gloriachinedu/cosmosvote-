@@ -1240,6 +1240,16 @@ impl GovernanceContract {
         GovernanceStorage::pending_admin(&env)
     }
 
+    /// Return the pending admin address, if any.
+    ///
+    /// Query function for the two-step admin transfer: returns the address
+    /// stored as `pending_admin` in instance storage, or `None` when no
+    /// transfer is in progress. Requires no authorization, so the pending
+    /// admin can verify they are expected to call `accept_admin`.
+    pub fn get_pending_admin(env: Env) -> Option<Address> {
+        GovernanceStorage::pending_admin(&env)
+    }
+
     /// Return the contract version.
     pub fn version(env: Env) -> (u32, u32, u32) {
         GovernanceStorage::version(&env)
