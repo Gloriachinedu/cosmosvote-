@@ -12,7 +12,7 @@ use soroban_sdk::{testutils::{Address as _, Ledger}, Address, Env, String};
 
 use crate::{
     types::{ProposalState, Vote},
-    GovernanceContract, GovernanceContractClient, GovernanceError,
+    GovernanceContract, GovernanceContractClient, GovernanceError, QUORUM_TIMELOCK_SECS,
 };
 use cosmosvote_token::{TokenContract, TokenContractClient};
 
@@ -397,5 +397,90 @@ fn test_quorum_update_allowed_after_first_10_percent() {
     env.ledger().with_mut(|l| l.timestamp = start + 400);
 
     gov.update_quorum(&admin, &id, &2_000i128);
+    assert_eq!(gov.get_proposal(&id).quorum, 2_000);
+}
+
+// ---------------------------------------------------------------------------
+// Quorum update timelock exact boundary timestamps
+// ---------------------------------------------------------------------------
+
+/// At exactly the 10% boundary (last second of the allowed window) the update
+/// must succeed.
+#[test]
+fn test_quorum_update_at_exact_10_percent_boundary_succeeds() {
+    let env = Env::default();
+    let (gov, token, admin) = setup(&env);
+    let proposer = make_voter(&env, &token, &admin, 10_000);
+    // duration = 3600; first 10% = 360s
+    let id = create_proposal(&gov, &env, &proposer, 1_000);
+
+    let proposal = gov.get_proposal(&id);
+    let start = proposal.start_time;
+    let ten_percent = (proposal.end_time - start) / 10;
+    // Exactly the 10% boundary: last second of the allowed window.
+    env.ledger().with_mut(|l| l.timestamp = start + ten_percent);
+
+    let result = gov.try_update_quorum(&admin, &id, &2_000i128);
+    assert_eq!(result, Ok(Ok(())));
+    assert_eq!(gov.get_proposal(&id).quorum, 2_000);
+}
+
+/// One second past the 10% boundary must return `QuorumUpdateNotAllowed`.
+#[test]
+fn test_quorum_update_at_10_percent_plus_one_second_fails() {
+    let env = Env::default();
+    let (gov, token, admin) = setup(&env);
+    let proposer = make_voter(&env, &token, &admin, 10_000);
+    // duration = 3600; first 10% = 360s
+    let id = create_proposal(&gov, &env, &proposer, 1_000);
+
+    let proposal = gov.get_proposal(&id);
+    let start = proposal.start_time;
+    let ten_percent = (proposal.end_time - start) / 10;
+    // 10% + 1 second: just outside the allowed window.
+    env.ledger().with_mut(|l| l.timestamp = start + ten_percent + 1);
+
+    let result = gov.try_update_quorum(&admin, &id, &2_000i128);
+    assert_eq!(result, Err(Ok(GovernanceError::QuorumUpdateNotAllowed)));
+    assert_eq!(gov.get_proposal(&id).quorum, 1_000);
+}
+
+/// At exactly `QUORUM_TIMELOCK_SECS` before the end of the voting window the
+/// update must return `QuorumUpdateNotAllowed`.
+#[test]
+fn test_quorum_update_at_exact_timelock_before_end_fails() {
+    let env = Env::default();
+    let (gov, token, admin) = setup(&env);
+    let proposer = make_voter(&env, &token, &admin, 10_000);
+    // duration = 3600; QUORUM_TIMELOCK_SECS = 3600
+    let id = create_proposal(&gov, &env, &proposer, 1_000);
+
+    let proposal = gov.get_proposal(&id);
+    let end = proposal.end_time;
+    // Exactly QUORUM_TIMELOCK_SECS before the end.
+    env.ledger().with_mut(|l| l.timestamp = end - QUORUM_TIMELOCK_SECS);
+
+    let result = gov.try_update_quorum(&admin, &id, &2_000i128);
+    assert_eq!(result, Err(Ok(GovernanceError::QuorumUpdateNotAllowed)));
+    assert_eq!(gov.get_proposal(&id).quorum, 1_000);
+}
+
+/// One second before the `QUORUM_TIMELOCK_SECS` cutoff (i.e. the last allowed
+/// second) the update must succeed.
+#[test]
+fn test_quorum_update_one_second_before_timelock_cutoff_succeeds() {
+    let env = Env::default();
+    let (gov, token, admin) = setup(&env);
+    let proposer = make_voter(&env, &token, &admin, 10_000);
+    // duration = 3600; QUORUM_TIMELOCK_SECS = 3600
+    let id = create_proposal(&gov, &env, &proposer, 1_000);
+
+    let proposal = gov.get_proposal(&id);
+    let end = proposal.end_time;
+    // QUORUM_TIMELOCK_SECS + 1 second before the end: still allowed.
+    env.ledger().with_mut(|l| l.timestamp = end - QUORUM_TIMELOCK_SECS + 1);
+
+    let result = gov.try_update_quorum(&admin, &id, &2_000i128);
+    assert_eq!(result, Ok(Ok(())));
     assert_eq!(gov.get_proposal(&id).quorum, 2_000);
 }
