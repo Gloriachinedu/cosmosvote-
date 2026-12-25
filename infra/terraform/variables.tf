@@ -96,3 +96,9 @@ variable "enforce_admins" {
   type        = bool
   default     = true
 }
+
+variable "require_signed_commits" {
+  description = "Require verified commit signatures on main and release/*. Apply only once all maintainers have set up signing."
+  type        = bool
+  default     = true
+}

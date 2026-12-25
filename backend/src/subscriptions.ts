@@ -18,7 +18,9 @@
 
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import Database from 'better-sqlite3';
+import { RateLimiter, applyRateLimit } from './rateLimiter';
 
 export interface NewSubscription {
   email: string;
@@ -49,6 +51,48 @@ export class DuplicateSubscriptionError extends Error {
 }
 
 const DEFAULT_DB_PATH = './data/subscriptions.db';
+
+const DEFAULT_SUBSCRIPTION_RATE_LIMIT_PER_HOUR = 10;
+const SUBSCRIPTION_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * Parse the per-hour subscription creation limit from the environment.
+ * Falls back to 10 when unset or invalid.
+ */
+export function getSubscriptionRateLimitPerHour(
+  env: NodeJS.ProcessEnv = process.env
+): number {
+  const raw = env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+  if (raw === undefined || raw.trim() === '') {
+    return DEFAULT_SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return DEFAULT_SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+  }
+  return Math.floor(parsed);
+}
+
+/**
+ * Shared rate limiter for subscription creation: max N per IP per hour
+ * (N configurable via SUBSCRIPTION_RATE_LIMIT_PER_HOUR, default 10).
+ */
+export const subscriptionRateLimiter = new RateLimiter({
+  windowMs: SUBSCRIPTION_RATE_LIMIT_WINDOW_MS,
+  max: getSubscriptionRateLimitPerHour(),
+});
+
+/**
+ * Enforce the subscription creation rate limit for an incoming request.
+ * Returns true when the request was rejected (429 + Retry-After already sent),
+ * false when the request may proceed.
+ */
+export function enforceSubscriptionRateLimit(
+  req: IncomingMessage,
+  res: ServerResponse
+): boolean {
+  return applyRateLimit(req, res, subscriptionRateLimiter);
+}
 
 /**
  * Error thrown when a subscription references a contract ID that is not in

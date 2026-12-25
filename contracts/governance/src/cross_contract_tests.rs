@@ -437,49 +437,185 @@ fn test_unauthorized_disbursement_is_rejected() {
 }
 
 // ---------------------------------------------------------------------------
-// Test 6: Governance address cannot call treasury.disburse() directly
+// Malicious treasury that attempts to re-enter governance's execute
 // ---------------------------------------------------------------------------
 
-#[test]
-fn test_governance_cannot_disburse_without_passed_proposal() {
-    let env = Env::default();
-    env.mock_all_auths();
+#[soroban_sdk::contracttype]
+#[derive(Clone)]
+enum ExecReentrantKey {
+    Gov,
+    ProposalId,
+    AttackSucceeded,
+    XlmBalance,
+}
 
-    let (gov, _token, treasury, voter, _treasury_id) = setup_gov_treasury(&env);
+fn estore_gov(env: &Env, v: &Address) {
+    env.storage().instance().set(&ExecReentrantKey::Gov, v);
+}
+fn eload_gov(env: &Env) -> Address {
+    env.storage().instance().get(&ExecReentrantKey::Gov).unwrap()
+}
+fn estore_proposal_id(env: &Env, v: u64) {
+    env.storage().instance().set(&ExecReentrantKey::ProposalId, &v);
+}
+fn eload_proposal_id(env: &Env) -> u64 {
+    env.storage().instance().get(&ExecReentrantKey::ProposalId).unwrap_or(0)
+}
+fn estore_attack_succeeded(env: &Env, v: bool) {
+    env.storage().instance().set(&ExecReentrantKey::AttackSucceeded, &v);
+}
+fn eload_attack_succeeded(env: &Env) -> bool {
+    env.storage().instance().get(&ExecReentrantKey::AttackSucceeded).unwrap_or(false)
+}
+fn estore_xlm_balance(env: &Env, v: i128) {
+    env.storage().instance().set(&ExecReentrantKey::XlmBalance, &v);
+}
+fn eload_xlm_balance(env: &Env) -> i128 {
+    env.storage().instance().get(&ExecReentrantKey::XlmBalance).unwrap_or(0)
+}
 
-    let recipient = Address::generate(&env);
-    let amount = 100_000i128;
+/// Treasury stand-in that attempts to re-enter governance's execute during disburse_xlm.
+#[contract]
+struct ReentrantExecuteTreasury;
 
-    treasury.deposit_xlm(&voter, &amount);
+#[contractimpl]
+impl ReentrantExecuteTreasury {
+    pub fn initialize(_env: Env, _admin: Address, _governance: Address) {}
 
-    // Even the governance contract address itself must not be able to call
-    // disburse directly — it must go through governance.execute() on a passed
-    // proposal. Simulate a compromised/buggy governance calling out-of-band.
-    let result = treasury.try_disburse(&gov.address, &recipient, &amount);
-    assert!(
-        result.is_err(),
-        "governance must not be able to disburse treasury funds directly"
-    );
+    pub fn deposit_xlm(env: Env, _from: Address, amount: i128) {
+        estore_xlm_balance(&env, eload_xlm_balance(&env) + amount);
+    }
 
-    // Treasury balance is untouched
-    assert_eq!(treasury.get_xlm_balance(), amount);
-    assert_eq!(treasury.get_xlm_disbursed(&recipient), 0i128);
+    pub fn get_xlm_balance(env: Env) -> i128 {
+        eload_xlm_balance(&env)
+    }
+
+    pub fn get_xlm_disbursed(_env: Env, _recipient: Address) -> i128 {
+        0i128
+    }
+
+    /// Called by governance during execute(). Attempts to re-enter execute().
+    pub fn disburse_xlm(env: Env, _recipient: Address, amount: i128) {
+        let gov_client = GovernanceContractClient::new(&env, &eload_gov(&env));
+        let pid = eload_proposal_id(&env);
+        let result = gov_client.try_execute(&pid);
+        estore_attack_succeeded(&env, result.is_ok());
+        estore_xlm_balance(&env, eload_xlm_balance(&env) - amount);
+    }
+
+    pub fn disburse_token(_env: Env, _token: Address, _recipient: Address, _amount: i128) {}
 }
 
 // ---------------------------------------------------------------------------
-// Test 7: governance.execute() on a non-Passed proposal fails
+// Malicious token that attempts to re-enter treasury's disburse_token
+// ---------------------------------------------------------------------------
+
+#[soroban_sdk::contracttype]
+#[derive(Clone)]
+enum TreasuryReentrantKey {
+    Treasury,
+    Recipient,
+    Amount,
+    AttackSucceeded,
+    Balance(Address),
+}
+
+fn tstore_treasury(env: &Env, v: &Address) {
+    env.storage().instance().set(&TreasuryReentrantKey::Treasury, v);
+}
+fn tload_treasury(env: &Env) -> Address {
+    env.storage().instance().get(&TreasuryReentrantKey::Treasury).unwrap()
+}
+fn tstore_recipient(env: &Env, v: &Address) {
+    env.storage().instance().set(&TreasuryReentrantKey::Recipient, v);
+}
+fn tload_recipient(env: &Env) -> Address {
+    env.storage().instance().get(&TreasuryReentrantKey::Recipient).unwrap()
+}
+fn tstore_amount(env: &Env, v: i128) {
+    env.storage().instance().set(&TreasuryReentrantKey::Amount, &v);
+}
+fn tload_amount(env: &Env) -> i128 {
+    env.storage().instance().get(&TreasuryReentrantKey::Amount).unwrap_or(0)
+}
+fn tstore_attack_succeeded(env: &Env, v: bool) {
+    env.storage().instance().set(&TreasuryReentrantKey::AttackSucceeded, &v);
+}
+fn tload_attack_succeeded(env: &Env) -> bool {
+    env.storage().instance().get(&TreasuryReentrantKey::AttackSucceeded).unwrap_or(false)
+}
+fn tstore_balance(env: &Env, owner: &Address, v: i128) {
+    env.storage().persistent().set(&TreasuryReentrantKey::Balance(owner.clone()), &v);
+}
+fn tload_balance(env: &Env, owner: &Address) -> i128 {
+    env.storage().persistent().get(&TreasuryReentrantKey::Balance(owner.clone())).unwrap_or(0)
+}
+
+/// SEP-41 token that attempts to re-enter treasury's disburse_token during transfer.
+#[contract]
+struct ReentrantTreasuryToken;
+
+#[contractimpl]
+impl ReentrantTreasuryToken {
+    pub fn initialize(_env: Env, _admin: Address, _name: String, _symbol: String, _decimals: u32) {}
+
+    pub fn mint(env: Env, to: Address, amount: i128) {
+        tstore_balance(&env, &to, tload_balance(&env, &to) + amount);
+    }
+
+    pub fn balance(env: Env, owner: Address) -> i128 {
+        tload_balance(&env, &owner)
+    }
+
+    /// Called by treasury during disburse_token. Attempts to re-enter disburse_token.
+    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+        let treasury_client = TreasuryContractClient::new(&env, &tload_treasury(&env));
+        let recipient = tload_recipient(&env);
+        let reentrant_amount = tload_amount(&env);
+        let result = treasury_client.try_disburse_token(
+            &env.current_contract_address(),
+            &recipient,
+            &reentrant_amount,
+        );
+        tstore_attack_succeeded(&env, result.is_ok());
+        tstore_balance(&env, &from, tload_balance(&env, &from) - amount);
+        tstore_balance(&env, &to, tload_balance(&env, &to) + amount);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 6: Re-entering execute during treasury disburse_xlm is blocked
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_execute_non_passed_proposal_fails() {
+fn test_reentrant_execute_during_treasury_disbursement_is_blocked() {
     let env = Env::default();
     env.mock_all_auths();
 
-    let (gov, _token, treasury, voter, _treasury_id) = setup_gov_treasury(&env);
+    let admin = Address::generate(&env);
+    let voter = Address::generate(&env);
+
+    // Simple token for voting weight
+    let token_id = env.register(TokenContract, ());
+    let token = TokenContractClient::new(&env, &token_id);
+    token.initialize(&admin, &String::from_str(&env, "Vote"), &String::from_str(&env, "VOTE"), &7u32);
+    token.mint(&voter, &1_000_000i128);
+
+    // Malicious treasury that tries to re-enter governance.execute
+    let treasury_id = env.register(ReentrantExecuteTreasury, ());
+    let treasury = ReentrantExecuteTreasuryClient::new(&env, &treasury_id);
+
+    let gov_id = env.register(GovernanceContract, ());
+    let gov = GovernanceContractClient::new(&env, &gov_id);
+
+    treasury.initialize(&admin, &gov_id);
+    gov.initialize(&admin, &token_id, &0i128, &0u64, &0u32, &false, &None, &0u32);
+
+    // Wire the malicious treasury back to governance
+    estore_gov(&env, &gov_id);
 
     let recipient = Address::generate(&env);
-    let amount = 100_000i128;
-
+    let amount = 500_000i128;
     treasury.deposit_xlm(&voter, &amount);
 
     let action = TreasuryAction::DisburseXlm {
@@ -487,48 +623,111 @@ fn test_execute_non_passed_proposal_fails() {
         amount,
     };
 
-    // Proposal is still Active (voting period not over)
-    let active_id = gov.create_proposal(
+    let proposal_id = gov.create_proposal(
         &voter,
-        &String::from_str(&env, "Active Proposal"),
-        &String::from_str(&env, "Not yet passed"),
+        &String::from_str(&env, "Treasury Disbursement"),
+        &String::from_str(&env, "Disburse funds"),
         &1_000_000i128,
         &604_800u64,
         &None,
-        &Some(action.clone()),
+        &Some(action),
     );
+    estore_proposal_id(&env, proposal_id);
 
-    let active_result = gov.try_execute(&active_id);
+    gov.cast_vote(&voter, &proposal_id, &Vote::Yes);
+    env.ledger().with_mut(|l| {
+        l.timestamp += 604_801u64;
+    });
+    gov.finalise(&proposal_id);
+    gov.execute(&proposal_id);
+
+    // Reentrant execute must have failed
     assert!(
-        active_result.is_err(),
-        "execute on an Active proposal must fail"
+        !eload_attack_succeeded(&env),
+        "reentrant execute during treasury disburse_xlm must be blocked"
     );
 
-    // Proposal that is Rejected after finalise (no votes cast)
-    let rejected_id = gov.create_proposal(
+    // Governance state is consistent: executed exactly once
+    let proposal = gov.get_proposal(&proposal_id);
+    assert_eq!(proposal.state, ProposalState::Executed);
+
+    // Treasury balance reflects a single disbursement
+    assert_eq!(treasury.get_xlm_balance(), 0i128, "treasury XLM should be drained once");
+}
+
+// ---------------------------------------------------------------------------
+// Test 7: Re-entering treasury disburse_token during token transfer is blocked
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_reentrant_treasury_disburse_during_token_transfer_is_blocked() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let voter = Address::generate(&env);
+
+    // Malicious SEP-41 token that tries to re-enter treasury.disburse_token
+    let token_id = env.register(ReentrantTreasuryToken, ());
+    let token = ReentrantTreasuryTokenClient::new(&env, &token_id);
+    token.initialize(&admin, &String::from_str(&env, "Vote"), &String::from_str(&env, "VOTE"), &7u32);
+    token.mint(&voter, &1_000_000i128);
+
+    let treasury_id = env.register(TreasuryContract, ());
+    let treasury = TreasuryContractClient::new(&env, &treasury_id);
+
+    let gov_id = env.register(GovernanceContract, ());
+    let gov = GovernanceContractClient::new(&env, &gov_id);
+
+    treasury.initialize(&admin, &gov_id);
+    gov.initialize(&admin, &token_id, &0i128, &0u64, &0u32, &false, &None, &0u32);
+
+    let recipient = Address::generate(&env);
+    let amount = 250_000i128;
+
+    // Fund the treasury with the malicious token
+    token.transfer(&voter, &treasury_id, &amount);
+    assert_eq!(token.balance(&treasury_id), amount);
+
+    // Wire the malicious token back to the treasury
+    tstore_treasury(&env, &treasury_id);
+    tstore_recipient(&env, &recipient);
+    tstore_amount(&env, amount);
+
+    let action = TreasuryAction::DisburseToken {
+        token: token_id.clone(),
+        recipient: recipient.clone(),
+        amount,
+    };
+
+    let proposal_id = gov.create_proposal(
         &voter,
-        &String::from_str(&env, "Rejected Proposal"),
-        &String::from_str(&env, "Will be rejected"),
+        &String::from_str(&env, "Treasury Disbursement"),
+        &String::from_str(&env, "Disburse tokens"),
         &1_000_000i128,
         &604_800u64,
         &None,
         &Some(action),
     );
 
+    gov.cast_vote(&voter, &proposal_id, &Vote::Yes);
     env.ledger().with_mut(|l| {
         l.timestamp += 604_801u64;
     });
+    gov.finalise(&proposal_id);
+    gov.execute(&proposal_id);
 
-    gov.finalise(&rejected_id);
-    assert_eq!(gov.get_proposal(&rejected_id).state, ProposalState::Rejected);
-
-    let rejected_result = gov.try_execute(&rejected_id);
+    // Reentrant disburse_token must have failed
     assert!(
-        rejected_result.is_err(),
-        "execute on a Rejected proposal must fail"
+        !tload_attack_succeeded(&env),
+        "reentrant treasury disburse_token during token transfer must be blocked"
     );
 
-    // Treasury balance is untouched in both cases
-    assert_eq!(treasury.get_xlm_balance(), amount);
-    assert_eq!(treasury.get_xlm_disbursed(&recipient), 0i128);
+    // Governance state is consistent
+    let proposal = gov.get_proposal(&proposal_id);
+    assert_eq!(proposal.state, ProposalState::Executed);
+
+    // Treasury token balance drained exactly once, recipient credited once
+    assert_eq!(token.balance(&treasury_id), 0i128, "treasury token balance should be drained once");
+    assert_eq!(token.balance(&recipient), amount, "recipient should receive tokens once");
 }

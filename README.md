@@ -30,6 +30,7 @@ CosmosVote enables DAOs, protocols, and communities to create proposals, cast to
 - [Quick Start](#quick-start)
 - [Project Structure](#project-structure)
 - [Governance Contract Reference](#governance-contract-reference)
+- [Governance Model (Plain-Language Explainer)](./docs/governance-explainer.md)
 - [Token Contract Reference](#token-contract-reference)
 - [Treasury Contract Reference](#treasury-contract-reference)
 - [Proposal Lifecycle](#proposal-lifecycle)
@@ -83,6 +84,10 @@ Decentralized governance is critical for DAOs, protocols, and communities to mak
 │                    └────────────┘                           │
 └─────────────────────────────────────────────────────────────┘
 ```
+### End-to-End System Architecture
+
+The diagram above covers the on-chain contracts only. For a full end-to-end view of how the **frontend**, **backend**, **keeper service**, **notification service**, and **contracts** interact — including communication protocols and data flows — see the system architecture diagram in [docs/system-architecture.md](docs/system-architecture.md).
+
 ### Frontend ↔ Contract Interaction
 
 The user flow between the frontend, wallet, Soroban RPC, and smart contracts is documented below. This flow is also available as a dedicated Mermaid diagram in [docs/frontend-contract-flow.md](docs/frontend-contract-flow.md).
@@ -184,8 +189,8 @@ Alice undelegates and votes on the next proposal:
 ```
 
 See [docs/delegation.md](./docs/delegation.md) for the full delegation model,
-worked examples, edge cases, cycle detection behavior, and a delegated vs.
-non-delegated comparison table.
+worked examples, edge cases, cycle detection behavior, a delegated vs.
+non-delegated comparison table, and the [delegation FAQ](./docs/delegation.md#faq).
 
 ---
 
@@ -474,6 +479,8 @@ pub fn accept_admin(env: Env, pending_admin: Address) -> Result<(), ContractErro
 
 The CosmosVote token contract implements the **Stellar Enhancement Proposal 41 (SEP-41)** standard for token contracts on Soroban. This ensures wallet and explorer compatibility for token discovery, display, and transfer operations.
 
+See the [SEP-41 compliance checklist](docs/api/token.md#sep-41-compliance) for implemented methods and deviations.
+
 ### Theoretical Maximum Supply
 
 The token contract stores all balances and the total supply as `i128`. The maximum representable value is `i128::MAX = 170_141_183_460_469_231_731_687_303_715_884_105_727`. Mint operations use `checked_add` to enforce this bound — any mint that would exceed `i128::MAX` returns `ArithmeticOverflow`. In practice, governance vote tallies are bounded by total supply, making arithmetic overflow in `cast_vote` impossible for any valid token supply.
@@ -743,7 +750,27 @@ make lint
 | `make lint` | Run Clippy |
 | `make fmt` | Format code |
 | `make clean` | Remove build artifacts |
+| `make check` | Run all local pre-commit validations: lint, fmt-check, tests, TypeScript `tsc --noEmit`, and env example validation |
 | `make ci` | Full CI check |
+
+### Pre-push validation with `make check`
+
+Run `make check` before pushing to catch problems early. It runs every
+pre-commit validation in one go: `make lint`, `make fmt --check`, `make test`,
+TypeScript `tsc --noEmit`, and env example validation. CI uses `make ci`
+instead — `make check` is intended for local development.
+
+You can optionally wire `make check` into a Git pre-commit hook so it runs
+automatically on every commit:
+
+```bash
+cat > .git/hooks/pre-commit <<'EOF'
+#!/bin/sh
+set -e
+make check
+EOF
+chmod +x .git/hooks/pre-commit
+```
 
 ---
 
@@ -818,11 +845,15 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md). Quick checklist:
 - [Soroban Documentation](https://soroban.stellar.org/)
 - [Soroban SDK](https://docs.rs/soroban-sdk/)
 - [SEP-41 Token Standard](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0041.md)
+- [System Architecture Diagram](./docs/system-architecture.md)
+- [Governance Model — Plain-Language Explainer](./docs/governance-explainer.md)
 - [Architecture Decision Records](./docs/adr/)
 - [Security Documentation](./docs/security/)
 - [Notification Service](./docs/notification-service.md)
 - [Notification Service Architecture & Sequence Diagrams](./docs/architecture-notification.md)
 - [Gas Budgeting Guide](./docs/gas-budgeting.md)
+- [Backend API Reference (OpenAPI 3.1)](./docs/api/backend-openapi.yaml) — machine-readable spec covering the health, faucet, subscriptions, and metrics endpoints
+- [API Documentation Index](./docs/api/) — Swagger UI is served at `/api-docs` when the backend runs in development mode
 
 ---
 

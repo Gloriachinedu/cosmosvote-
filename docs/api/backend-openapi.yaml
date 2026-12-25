@@ -1,0 +1,713 @@
+openapi: 3.1.0
+info:
+  title: Backend API
+  version: 1.0.0
+  description: |
+    HTTP API for the backend service. This specification documents all
+    backend endpoints: health/readiness/liveness probes, the faucet
+    endpoint, subscription management endpoints, and the metrics endpoint.
+
+    The specification is validated in CI against the backend implementation
+    and is served via Swagger UI at `/api-docs` in development mode.
+  contact:
+    name: API Support
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:3000
+    description: Local development server
+  - url: https://api.example.com
+    description: Production server
+tags:
+  - name: Health
+    description: Service health, readiness, and liveness probes
+  - name: Faucet
+    description: Token faucet operations
+  - name: Subscriptions
+    description: Subscription management
+  - name: Metrics
+    description: Service metrics and observability
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      operationId: getHealth
+      summary: Health check
+      description: Returns the overall health status of the service.
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+                uptime: 12345.67
+                timestamp: '2024-01-01T00:00:00.000Z'
+                version: 1.0.0
+        '503':
+          description: Service is unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: error
+                uptime: 12345.67
+                timestamp: '2024-01-01T00:00:00.000Z'
+                version: 1.0.0
+  /health/ready:
+    get:
+      tags:
+        - Health
+      operationId: getReadiness
+      summary: Readiness probe
+      description: |
+        Indicates whether the service is ready to accept traffic.
+        Checks dependencies such as the database and external services.
+      responses:
+        '200':
+          description: Service is ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeResponse'
+              example:
+                status: ready
+                checks:
+                  database: ok
+                  cache: ok
+        '503':
+          description: Service is not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeResponse'
+              example:
+                status: not_ready
+                checks:
+                  database: error
+                  cache: ok
+  /health/live:
+    get:
+      tags:
+        - Health
+      operationId: getLiveness
+      summary: Liveness probe
+      description: Indicates whether the service process is alive and running.
+      responses:
+        '200':
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeResponse'
+              example:
+                status: alive
+                checks: {}
+        '503':
+          description: Service is not alive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeResponse'
+              example:
+                status: dead
+                checks: {}
+  /faucet:
+    post:
+      tags:
+        - Faucet
+      operationId: requestFaucet
+      summary: Request tokens from the faucet
+      description: |
+        Requests tokens from the faucet for the specified address.
+        Subject to rate limiting per address and per IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaucetRequest'
+            example:
+              address: '0x1234567890abcdef1234567890abcdef12345678'
+              amount: '1000000000000000000'
+      responses:
+        '200':
+          description: Faucet request succeeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaucetResponse'
+              example:
+                success: true
+                txHash: '0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890'
+                amount: '1000000000000000000'
+                address: '0x1234567890abcdef1234567890abcdef12345678'
+        '400':
+          description: Invalid request payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid_request
+                message: Address is required
+        '429':
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: rate_limit_exceeded
+                message: Too many faucet requests, please try again later
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: internal_error
+                message: Failed to process faucet request
+  /faucet/status:
+    get:
+      tags:
+        - Faucet
+      operationId: getFaucetStatus
+      summary: Get faucet status
+      description: Returns the current status and remaining balance of the faucet.
+      responses:
+        '200':
+          description: Faucet status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaucetStatusResponse'
+              example:
+                enabled: true
+                balance: '1000000000000000000000'
+                cooldownSeconds: 3600
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: internal_error
+                message: Failed to retrieve faucet status
+  /subscriptions:
+    get:
+      tags:
+        - Subscriptions
+      operationId: listSubscriptions
+      summary: List subscriptions
+      description: Returns a list of all active subscriptions.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filter subscriptions by status
+          schema:
+            type: string
+            enum:
+              - active
+              - paused
+              - cancelled
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of subscriptions to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          required: false
+          description: Number of subscriptions to skip
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: A list of subscriptions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionListResponse'
+              example:
+                subscriptions:
+                  - id: 'sub_123'
+                    address: '0x1234567890abcdef1234567890abcdef12345678'
+                    status: active
+                    createdAt: '2024-01-01T00:00:00.000Z'
+                    updatedAt: '2024-01-01T00:00:00.000Z'
+                total: 1
+        '400':
+          description: Invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid_request
+                message: Invalid limit parameter
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: internal_error
+                message: Failed to list subscriptions
+    post:
+      tags:
+        - Subscriptions
+      operationId: createSubscription
+      summary: Create a subscription
+      description: Creates a new subscription for the specified address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionCreateRequest'
+            example:
+              address: '0x1234567890abcdef1234567890abcdef12345678'
+              eventType: transfer
+              webhookUrl: 'https://example.com/webhook'
+      responses:
+        '201':
+          description: Subscription created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+              example:
+                id: 'sub_123'
+                address: '0x1234567890abcdef1234567890abcdef12345678'
+                status: active
+                eventType: transfer
+                webhookUrl: 'https://example.com/webhook'
+                createdAt: '2024-01-01T00:00:00.000Z'
+                updatedAt: '2024-01-01T00:00:00.000Z'
+        '400':
+          description: Invalid request payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid_request
+                message: Address is required
+        '409':
+          description: Subscription already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: conflict
+                message: Subscription already exists for this address
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: internal_error
+                message: Failed to create subscription
+  /subscriptions/{id}:
+    get:
+      tags:
+        - Subscriptions
+      operationId: getSubscription
+      summary: Get a subscription
+      description: Returns a single subscription by its ID.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Subscription ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Subscription details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+              example:
+                id: 'sub_123'
+                address: '0x1234567890abcdef1234567890abcdef12345678'
+                status: active
+                eventType: transfer
+                webhookUrl: 'https://example.com/webhook'
+                createdAt: '2024-01-01T00:00:00.000Z'
+                updatedAt: '2024-01-01T00:00:00.000Z'
+        '404':
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: not_found
+                message: Subscription not found
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: internal_error
+                message: Failed to retrieve subscription
+    patch:
+      tags:
+        - Subscriptions
+      operationId: updateSubscription
+      summary: Update a subscription
+      description: Updates an existing subscription.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Subscription ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionUpdateRequest'
+            example:
+              status: paused
+              webhookUrl: 'https://example.com/webhook-v2'
+      responses:
+        '200':
+          description: Subscription updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+              example:
+                id: 'sub_123'
+                address: '0x1234567890abcdef1234567890abcdef12345678'
+                status: paused
+                eventType: transfer
+                webhookUrl: 'https://example.com/webhook-v2'
+                createdAt: '2024-01-01T00:00:00.000Z'
+                updatedAt: '2024-01-02T00:00:00.000Z'
+        '400':
+          description: Invalid request payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid_request
+                message: Invalid status value
+        '404':
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: not_found
+                message: Subscription not found
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: internal_error
+                message: Failed to update subscription
+    delete:
+      tags:
+        - Subscriptions
+      operationId: deleteSubscription
+      summary: Delete a subscription
+      description: Deletes a subscription by its ID.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Subscription ID
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Subscription deleted
+        '404':
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: not_found
+                message: Subscription not found
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: internal_error
+                message: Failed to delete subscription
+  /metrics:
+    get:
+      tags:
+        - Metrics
+      operationId: getMetrics
+      summary: Get service metrics
+      description: |
+        Returns service metrics in JSON format. When the `Accept` header is
+        `text/plain`, metrics are returned in Prometheus exposition format.
+      responses:
+        '200':
+          description: Service metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricsResponse'
+              example:
+                uptime: 12345.67
+                requests:
+                  total: 1000
+                  errors: 5
+                latency:
+                  p50: 12.5
+                  p95: 45.2
+                  p99: 98.7
+            text/plain:
+              schema:
+                type: string
+              example: |
+                # HELP backend_requests_total Total number of requests
+                # TYPE backend_requests_total counter
+                backend_requests_total 1000
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: internal_error
+                message: Failed to retrieve metrics
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - uptime
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - error
+          description: Overall health status
+        uptime:
+          type: number
+          description: Service uptime in seconds
+        timestamp:
+          type: string
+          format: date-time
+          description: Current server timestamp
+        version:
+          type: string
+          description: Service version
+    ProbeResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          description: Probe status
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+          description: Individual dependency check results
+    FaucetRequest:
+      type: object
+      required:
+        - address
+      properties:
+        address:
+          type: string
+          description: Recipient address
+        amount:
+          type: string
+          description: Amount to dispense (in smallest unit)
+    FaucetResponse:
+      type: object
+      required:
+        - success
+        - address
+      properties:
+        success:
+          type: boolean
+          description: Whether the faucet request succeeded
+        txHash:
+          type: string
+          description: Transaction hash of the faucet transfer
+        amount:
+          type: string
+          description: Amount dispensed
+        address:
+          type: string
+          description: Recipient address
+    FaucetStatusResponse:
+      type: object
+      required:
+        - enabled
+      properties:
+        enabled:
+          type: boolean
+          description: Whether the faucet is enabled
+        balance:
+          type: string
+          description: Remaining faucet balance
+        cooldownSeconds:
+          type: integer
+          description: Cooldown period between requests in seconds
+    Subscription:
+      type: object
+      required:
+        - id
+        - address
+        - status
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          description: Unique subscription identifier
+        address:
+          type: string
+          description: Watched address
+        status:
+          type: string
+          enum:
+            - active
+            - paused
+            - cancelled
+          description: Subscription status
+        eventType:
+          type: string
+          description: Type of event to subscribe to
+        webhookUrl:
+          type: string
+          format: uri
+          description: Webhook URL for notifications
+        createdAt:
+          type: string
+          format: date-time
+          description: Creation timestamp
+        updatedAt:
+          type: string
+          format: date-time
+          description: Last update timestamp
+    SubscriptionCreateRequest:
+      type: object
+      required:
+        - address
+      properties:
+        address:
+          type: string
+          description: Address to subscribe to
+        eventType:
+          type: string
+          description: Type of event to subscribe to
+        webhookUrl:
+          type: string
+          format: uri
+          description: Webhook URL for notifications
+    SubscriptionUpdateRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - active
+            - paused
+            - cancelled
+          description: New subscription status
+        webhookUrl:
+          type: string
+          format: uri
+          description: New webhook URL for notifications
+    SubscriptionListResponse:
+      type: object
+      required:
+        - subscriptions
+        - total
+      properties:
+        subscriptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Subscription'
+        total:
+          type: integer
+          description: Total number of subscriptions
+    MetricsResponse:
+      type: object
+      properties:
+        uptime:
+          type: number
+          description: Service uptime in seconds
+        requests:
+          type: object
+          properties:
+            total:
+              type: integer
+              description: Total number of requests
+            errors:
+              type: integer
+              description: Total number of error responses
+        latency:
+          type: object
+          properties:
+            p50:
+              type: number
+              description: 50th percentile latency in milliseconds
+            p95:
+              type: number
+              description: 95th percentile latency in milliseconds
+            p99:
+              type: number
+              description: 99th percentile latency in milliseconds
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - message
+      properties:
+        error:
+          type: string
+          description: Machine-readable error code
+        message:
+          type: string
+          description: Human-readable error message

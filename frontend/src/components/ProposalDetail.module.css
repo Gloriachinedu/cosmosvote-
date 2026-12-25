@@ -53,6 +53,27 @@
   outline-offset: 2px;
 }
 
+.shareBtn {
+  background: none;
+  border: none;
+  font-size: 1.25rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  line-height: 1;
+  padding: 0.25rem;
+  border-radius: var(--radius-sm);
+  transition: background var(--transition-fast);
+}
+
+.shareBtn:hover {
+  background: var(--color-bg);
+}
+
+.shareBtn:focus-visible {
+  outline: 2px solid var(--color-blue);
+  outline-offset: 2px;
+}
+
 .proposalTitle {
   margin: 0 0 var(--space-2);
   word-break: break-word;
@@ -138,7 +159,12 @@
   font-size: var(--font-size-base);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
-  transition: background var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .voteBtn {
+    transition: background var(--transition-fast), box-shadow var(--transition-fast);
+  }
 }
 
 .voteBtn:focus-visible {
@@ -238,6 +264,7 @@
   /* Hide interactive / non-essential UI */
   .noPrint,
   .closeBtn,
+  .shareBtn,
   .voteControls,
   .voteBtn {
     display: none !important;

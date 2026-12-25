@@ -38,6 +38,11 @@ bash "$SCRIPT_DIR/local_node_start.sh" --wait
 export STELLAR_RPC_URL="http://localhost:8000/soroban/rpc"
 export STELLAR_NETWORK_PASSPHRASE="Standalone Network ; February 2021"
 
+# Env vars consumed by the notification webhook integration test
+export HORIZON_URL="${HORIZON_URL:-http://localhost:8000}"
+export WEBHOOK_SECRET="${WEBHOOK_SECRET:-local-integration-webhook-secret}"
+export GOVERNANCE_CONTRACT_ID="${GOVERNANCE_CONTRACT_ID:-}"
+
 cd "$ROOT_DIR"
 
 # 3. Build WASM binaries
@@ -50,6 +55,17 @@ cargo build --release --target wasm32-unknown-unknown --quiet
 echo ""
 echo ">>> Running integration tests (features=testutils)..."
 cargo test --all --features testutils -- --nocapture
+
+# 5. Run notification service webhook delivery integration test
+#    Starts a mock webhook server, emits a governance event on the local node,
+#    and verifies the watcher/notification service POSTs a signed payload.
+echo ""
+echo ">>> Running notification webhook integration test..."
+if [ -d "$ROOT_DIR/backend" ]; then
+  (cd "$ROOT_DIR/backend" && npm test -- notificationWebhook.integration)
+else
+  echo "WARNING: backend directory not found; skipping notification webhook integration test."
+fi
 
 echo ""
 echo "=== All integration tests passed ==="

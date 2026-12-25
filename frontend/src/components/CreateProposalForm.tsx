@@ -12,6 +12,7 @@ import { config, ACTIVE_NETWORK } from '../config';
 import { sanitizeWalletMessage } from '../utils/sanitizeWalletMessage';
 import { useI18n } from '../i18n/I18nContext';
 import { useWalletStore } from '../store/walletStore';
+import { fetchTokenTotalSupply } from '../api';
 
 interface Props {
   walletAddress: string;
@@ -36,6 +37,78 @@ const INITIAL_FORM: FormState = {
 };
 
 const DRAFT_NAMESPACE = 'cosmosvote:proposal_draft:';
+
+/** Maximum length of a generated draft-sharing URL before it is rejected. */
+const MAX_DRAFT_URL_LENGTH = 2000;
+
+/** Encode a FormState into a URL-safe base64 string. */
+function encodeDraft(form: FormState): string {
+  const json = JSON.stringify({
+    title: form.title,
+    description: form.description,
+    quorum: form.quorum,
+    duration: form.duration,
+    discussion_url: form.discussion_url,
+  });
+  const bytes = new TextEncoder().encode(json);
+  let binary = '';
+  bytes.forEach(b => {
+    binary += String.fromCharCode(b);
+  });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Decode a URL-safe base64 string back into a validated FormState, or null. */
+function decodeDraft(encoded: string): FormState | null {
+  try {
+    const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const json = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(json) as Partial<FormState>;
+    if (
+      typeof parsed.title === 'string' &&
+      typeof parsed.description === 'string' &&
+      typeof parsed.quorum === 'string' &&
+      typeof parsed.duration === 'string'
+    ) {
+      return {
+        title: parsed.title.slice(0, 128),
+        description: parsed.description.slice(0, 1024),
+        quorum: parsed.quorum,
+        duration: parsed.duration,
+        discussion_url: typeof parsed.discussion_url === 'string' ? parsed.discussion_url.slice(0, 512) : '',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Builds a shareable draft URL from the current form state. */
+function buildDraftUrl(form: FormState): string {
+  const base =
+    typeof window !== 'undefined' && window.location
+      ? `${window.location.origin}${window.location.pathname}`
+      : '';
+  return `${base}?draft=${encodeDraft(form)}`;
+}
+
+/** Reads the ?draft= query param from the current URL, if present. */
+function readDraftParam(): string | null {
+  if (typeof window === 'undefined' || !window.location) return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('draft');
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Sanitise a wallet address so it can never escape the draft namespace.
@@ -186,28 +259,102 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showRestorePrompt, setShowRestorePrompt] = useState(false);
+  const [pendingSharedDraft, setPendingSharedDraft] = useState<FormState | null>(null);
+  const [draftShareUrl, setDraftShareUrl] = useState<string | null>(null);
+  const [draftShareStatus, setDraftShareStatus] = useState<'idle' | 'copied' | 'error' | 'tooLong'>('idle');
   const [createdProposalId, setCreatedProposalId] = useState<number | null>(null);
   const [shareStatus, setShareStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Tracks the wallet whose draft is currently persisted so we can clean it up
   // when the wallet changes or disconnects.
   const draftOwnerRef = useRef<string | null>(null);
+  const setHasDraft = useWalletStore(state => state.setHasDraft);
 
-  // On mount / wallet change: check for a saved draft and prompt the user to restore it
+  // Track narrow viewports (< 480px) so the duration presets can wrap into two rows.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 479px)');
+    const update = () => setIsNarrow(mq.matches);
+    update();
+    if (mq.addEventListener) {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    mq.addListener(update);
+    return () => mq.removeListener(update);
+  }, []);
+
+  // Keep the wallet store's draft flag in sync with the form contents.
+  useEffect(() => {
+    const hasInput =
+      form.title !== INITIAL_FORM.title ||
+      form.description !== INITIAL_FORM.description ||
+      form.quorum !== INITIAL_FORM.quorum ||
+      form.duration !== INITIAL_FORM.duration ||
+      form.discussion_url !== INITIAL_FORM.discussion_url;
+    setHasDraft(hasInput);
+  }, [form, setHasDraft]);
+
+  // Clear the draft flag when the form unmounts.
+  useEffect(() => {
+    return () => {
+      setHasDraft(false);
+    };
+  }, [setHasDraft]);
+=======
+
+  // On mount / wallet change: check for a saved draft and prompt the user to restore it.
+  // Also parse a shared ?draft= URL param and pre-fill the form (prompting first if a
+  // saved draft already exists for this wallet).
   useEffect(() => {
     let cancelled = false;
     draftOwnerRef.current = walletAddress;
+
+    const sharedParam = readDraftParam();
+    const sharedDraft = sharedParam ? decodeDraft(sharedParam) : null;
+
     loadDraft(walletAddress).then(draft => {
       if (cancelled) return;
-      if (draft && (draft.title || draft.description)) {
+      const hasSavedDraft = !!(draft && (draft.title || draft.description));
+
+      if (sharedDraft) {
+        if (hasSavedDraft) {
+          // Do not overwrite the recipient's saved draft without confirmation
+          setPendingSharedDraft(sharedDraft);
+        } else {
+          setForm(sharedDraft);
+        }
+      } else if (hasSavedDraft) {
         setShowRestorePrompt(true);
       }
     });
+
     return () => {
       cancelled = true;
     };
   }, [walletAddress]);
+
+  // Fetch the token total supply once on mount so the quorum tooltip can show
+  // a meaningful reference value. Failures are non-fatal — the tooltip simply
+  // omits the supply-specific guidance.
+  useEffect(() => {
+    let cancelled = false;
+    fetchTokenTotalSupply()
+      .then(supply => {
+        if (cancelled) return;
+        if (supply !== null && supply !== undefined && String(supply).trim() !== '') {
+          setTotalSupply(String(supply));
+        }
+      })
+      .catch(() => {
+        // Ignore — tooltip falls back to generic guidance
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Clear the previous wallet's draft whenever the wallet changes or disconnects.
   useEffect(() => {
@@ -246,6 +393,20 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
   const errors = fieldError(form, t);
   const hasErrors = Object.keys(errors).length > 0;
 
+  const formattedTotalSupply = (() => {
+    if (totalSupply === null) return null;
+    const numeric = Number(totalSupply);
+    if (!isFinite(numeric)) return totalSupply;
+    return numeric.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  })();
+
+  const suggestedQuorum = (() => {
+    if (totalSupply === null) return null;
+    const numeric = Number(totalSupply);
+    if (!isFinite(numeric) || numeric <= 0) return null;
+    return Math.round(numeric * 0.1).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  })();
+
   function handleChange(field: keyof FormState, value: string) {
     setForm(prev => {
       const next = { ...prev, [field]: value };
@@ -267,7 +428,54 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
   function handleDiscardDraft() {
     void clearDraft(walletAddress);
+    setForm(INITIAL_FORM);
+    setTouched({});
     setShowRestorePrompt(false);
+    setHasDraft(false);
+  }
+
+  function handleAcceptSharedDraft() {
+    if (pendingSharedDraft) {
+      setForm(pendingSharedDraft);
+      scheduleAutosave(pendingSharedDraft);
+    }
+    setPendingSharedDraft(null);
+    setShowRestorePrompt(false);
+  }
+
+  function handleRejectSharedDraft() {
+    setPendingSharedDraft(null);
+    // Fall back to prompting for the recipient's own saved draft
+    void loadDraft(walletAddress).then(draft => {
+      if (draft && (draft.title || draft.description)) {
+        setShowRestorePrompt(true);
+      }
+    });
+  }
+
+  async function handleShareDraft() {
+    const url = buildDraftUrl(form);
+    if (url.length > MAX_DRAFT_URL_LENGTH) {
+      // Try truncating optional fields (discussion_url, then description) to fit
+      let trimmed: FormState = { ...form, discussion_url: '' };
+      let trimmedUrl = buildDraftUrl(trimmed);
+      if (trimmedUrl.length > MAX_DRAFT_URL_LENGTH) {
+        trimmed = { ...trimmed, description: trimmed.description.slice(0, 256) };
+        trimmedUrl = buildDraftUrl(trimmed);
+      }
+      if (trimmedUrl.length > MAX_DRAFT_URL_LENGTH) {
+        setDraftShareUrl(null);
+        setDraftShareStatus('tooLong');
+        return;
+      }
+      setDraftShareUrl(trimmedUrl);
+      const ok = await copyToClipboard(trimmedUrl);
+      setDraftShareStatus(ok ? 'copied' : 'error');
+      return;
+    }
+    setDraftShareUrl(url);
+    const ok = await copyToClipboard(url);
+    setDraftShareStatus(ok ? 'copied' : 'error');
   }
 
   async function handleShare(proposalId: number) {
@@ -298,6 +506,8 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
       // Sanitize all wallet-facing message fields to ASCII-safe characters only
       // before they are embedded in the transaction (and shown by the wallet).
+      // Field inventory: title, description, discussion_url (see
+      // docs/wallet-message-sanitization.md).
       const safeTitle = sanitizeWalletMessage(form.title.trim(), 128);
       const safeDescription = sanitizeWalletMessage(form.description.trim(), 1024);
       const safeDiscussionUrl = form.discussion_url.trim()
@@ -382,6 +592,7 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
             : 0;
           // Clear the draft on successful submission
           void clearDraft(walletAddress);
+          setHasDraft(false);
           onSuccess(returnedId);
           return;
         }
@@ -400,6 +611,8 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
   const inputStyle = (field: keyof FormState): React.CSSProperties => ({
     width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
     padding: '0.5rem 0.75rem',
     border: `1px solid ${touched[field] && errors[field] ? '#dc2626' : '#d1d5db'}`,
     borderRadius: 6,
@@ -424,12 +637,6 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
     marginTop: '0.25rem',
   };
 
-  const successTransition: React.CSSProperties = reduceMotion
-    ? {}
-    : {
-        animation: 'cp-success-fade-in 320ms ease-out both',
-      };
-
   return (
     <div
       style={{
@@ -452,23 +659,19 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
           width: '90%',
           maxHeight: '90vh',
           overflowY: 'auto',
+          overflowX: 'hidden',
+          boxSizing: 'border-box',
           boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
         }}
         onClick={e => e.stopPropagation()}
       >
-        {!reduceMotion && (
-          <style>{`
-            @keyframes cp-success-fade-in {
-              from { opacity: 0; transform: translateY(8px); }
-              to { opacity: 1; transform: translateY(0); }
-            }
-          `}</style>
-        )}
         {createdProposalId !== null ? (
-          <div style={successTransition} aria-live="polite">
+          <div className="motion-fade-in" aria-live="polite">
             {/* Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-              <h2 style={{ margin: 0, fontSize: '1.25rem', color: '#15803d' }}>✅ Proposal created</h2>
+              <h2 style={{ margin: 0, fontSize: '1.25rem', color: '#15803d' }}>
+                <span aria-hidden="true">✅</span> Proposal created
+              </h2>
               <button
                 onClick={onCancel}
                 aria-label="Close"
@@ -575,6 +778,60 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
           </button>
         </div>
 
+        {/* Shared draft confirmation banner */}
+        {pendingSharedDraft && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: '1rem',
+              padding: '0.75rem',
+              background: '#fefce8',
+              border: '1px solid #fde047',
+              borderRadius: 6,
+              fontSize: '0.875rem',
+              color: '#854d0e',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <span>A shared draft was found in the link. Replace your saved draft with it?</span>
+            <div style={{ display: 'flex', gap: '0.5rem', flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={handleAcceptSharedDraft}
+                style={{
+                  background: '#2563eb',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 4,
+                  padding: '0.25rem 0.75rem',
+                  fontSize: '0.8rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Use shared draft
+              </button>
+              <button
+                type="button"
+                onClick={handleRejectSharedDraft}
+                style={{
+                  background: 'none',
+                  color: '#64748b',
+                  border: '1px solid #d1d5db',
+                  borderRadius: 4,
+                  padding: '0.25rem 0.75rem',
+                  fontSize: '0.8rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Keep mine
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Restore draft banner */}
         {showRestorePrompt && (
           <div
@@ -629,8 +886,8 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
           </div>
         )}
 
-        <form onSubmit={handleSubmit} noValidate>
-          <div style={{ display: 'grid', gap: '1rem' }}>
+        <form onSubmit={handleSubmit} noValidate style={{ maxWidth: '100%' }}>
+          <div style={{ display: 'grid', gap: '1rem', maxWidth: '100%', minWidth: 0 }}>
 
             {/* Title */}
             <div>
@@ -688,9 +945,73 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
             {/* Quorum */}
             <div>
-              <label htmlFor="cp-quorum" style={labelStyle}>
-                {t('createProposal.fields.quorum')} <span style={{ color: '#dc2626' }}>*</span>
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.35rem' }}>
+                <label htmlFor="cp-quorum" style={{ ...labelStyle, marginBottom: 0 }}>
+                  {t('createProposal.fields.quorum')} <span style={{ color: '#dc2626' }}>*</span>
+                </label>
+                <span style={{ position: 'relative', display: 'inline-flex' }}>
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    aria-label="Quorum help"
+                    aria-describedby="cp-quorum-tooltip"
+                    aria-expanded={quorumTooltipOpen}
+                    onMouseEnter={() => setQuorumTooltipOpen(true)}
+                    onMouseLeave={() => setQuorumTooltipOpen(false)}
+                    onFocus={() => setQuorumTooltipOpen(true)}
+                    onBlur={() => setQuorumTooltipOpen(false)}
+                    onKeyDown={e => {
+                      if (e.key === 'Escape') setQuorumTooltipOpen(false);
+                    }}
+                    style={{
+                      background: 'none',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '50%',
+                      width: 18,
+                      height: 18,
+                      lineHeight: '16px',
+                      fontSize: '0.7rem',
+                      color: '#64748b',
+                      cursor: 'help',
+                      padding: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    i
+                  </button>
+                  {quorumTooltipOpen && (
+                    <span
+                      id="cp-quorum-tooltip"
+                      role="tooltip"
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        marginTop: '0.35rem',
+                        zIndex: 10,
+                        width: 280,
+                        padding: '0.6rem 0.75rem',
+                        background: '#1e293b',
+                        color: '#f8fafc',
+                        borderRadius: 6,
+                        fontSize: '0.75rem',
+                        lineHeight: 1.5,
+                        boxShadow: '0 6px 20px rgba(0,0,0,0.25)',
+                      }}
+                    >
+                      Quorum is the minimum number of votes a proposal needs to be valid.
+                      {formattedTotalSupply !== null && (
+                        <> Current total supply: <strong>{formattedTotalSupply}</strong>.</>
+                      )}
+                      {suggestedQuorum !== null && (
+                        <> A common starting point is 10% of supply (about <strong>{suggestedQuorum}</strong>).</>
+                      )}
+                    </span>
+                  )}
+                </span>
+              </div>
               <input
                 id="cp-quorum"
                 type="number"
@@ -700,14 +1021,16 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
                 onBlur={() => handleBlur('quorum')}
                 placeholder={t('createProposal.placeholders.quorum')}
                 style={inputStyle('quorum')}
-                aria-describedby={errors.quorum ? 'cp-quorum-error' : undefined}
+                aria-describedby={errors.quorum ? 'cp-quorum-error cp-quorum-help' : 'cp-quorum-help'}
                 aria-invalid={touched.quorum && !!errors.quorum}
               />
               {touched.quorum && errors.quorum && (
                 <span id="cp-quorum-error" style={errorStyle}>{errors.quorum}</span>
               )}
-              <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.25rem' }}>
+              <div id="cp-quorum-help" style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.25rem' }}>
                 {t('createProposal.hints.quorum')}
+                {' '}
+                Quorum is calculated as a token-weighted percentage of total supply.
               </div>
             </div>
 
@@ -716,7 +1039,15 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
               <label htmlFor="cp-duration" style={labelStyle}>
                 {t('createProposal.fields.duration')} <span style={{ color: '#dc2626' }}>*</span>
               </label>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: '0.5rem',
+                  flexWrap: 'wrap',
+                  marginBottom: '0.5rem',
+                  maxWidth: '100%',
+                }}
+              >
                 {DURATION_PRESETS.map(p => (
                   <button
                     key={p.value}
@@ -731,6 +1062,12 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
                       color: form.duration === p.value ? '#2563eb' : '#555',
                       fontSize: '0.75rem',
                       cursor: 'pointer',
+                      boxSizing: 'border-box',
+                      flex: isNarrow ? '0 0 calc(50% - 0.25rem)' : '0 0 auto',
+                      maxWidth: '100%',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
                     }}
                   >
                     {t(p.labelKey)}
@@ -785,6 +1122,47 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
           </div>
 
+          {/* Draft share feedback */}
+          {draftShareStatus === 'tooLong' && (
+            <div
+              role="alert"
+              style={{
+                margin: '1rem 0 0',
+                padding: '0.75rem',
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                borderRadius: 6,
+                fontSize: '0.875rem',
+                color: '#dc2626',
+              }}
+            >
+              Draft is too large to share via URL. Shorten the description or remove the discussion link.
+            </div>
+          )}
+          {draftShareUrl && (
+            <div style={{ margin: '1rem 0 0' }}>
+              <label htmlFor="cp-draft-share-url" style={labelStyle}>Draft share link</label>
+              <input
+                id="cp-draft-share-url"
+                type="text"
+                readOnly
+                value={draftShareUrl}
+                onFocus={e => e.currentTarget.select()}
+                style={{ ...inputStyle('title'), background: '#f8fafc', color: '#334155' }}
+              />
+              {draftShareStatus === 'copied' && (
+                <div style={{ fontSize: '0.75rem', color: '#15803d', marginTop: '0.25rem' }}>
+                  ✓ Draft link copied to clipboard
+                </div>
+              )}
+              {draftShareStatus === 'error' && (
+                <div role="alert" style={errorStyle}>
+                  Could not copy the link. Please copy it manually from the field above.
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Submission error */}
           {submitError && (
             <div style={{
@@ -804,6 +1182,24 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
           {/* Actions */}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
+            <button
+              type="button"
+              onClick={handleShareDraft}
+              disabled={submitting}
+              style={{
+                background: 'none',
+                color: '#2563eb',
+                border: '1px solid #93c5fd',
+                borderRadius: 6,
+                padding: '0.5rem 1.25rem',
+                fontSize: '0.875rem',
+                cursor: submitting ? 'not-allowed' : 'pointer',
+                opacity: submitting ? 0.6 : 1,
+                marginRight: 'auto',
+              }}
+            >
+              Share Draft
+            </button>
             <button
               type="button"
               onClick={onCancel}

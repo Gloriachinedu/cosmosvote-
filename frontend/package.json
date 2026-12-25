@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "test": "vitest",
+    "test:e2e": "playwright test",
+    "test:contract": "vitest run src/test/contract",
     "test:integration": "playwright test tests/integration",
+    "a11y": "vitest run --testNamePattern=a11y",
     "preview": "vite preview",
     "lint": "eslint src --ext .ts,.tsx --report-unused-disable-directives --max-warnings 0",
     "type-check": "tsc --noEmit",
@@ -24,6 +27,7 @@
     "zustand": "4.5.4"
   },
   "devDependencies": {
+    "@playwright/test": "1.49.1",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.2",
     "@testing-library/user-event": "14.6.7",
@@ -31,14 +35,18 @@
     "@types/react-dom": "19.2.3",
     "@typescript-eslint/eslint-plugin": "8.71.2",
     "@typescript-eslint/parser": "8.61.0",
+    "@playwright/test": "^1.49.0",
     "@vitejs/plugin-react": "4.3.4",
     "@vitest/coverage-v8": "4.1.9",
+    "axe-core": "4.10.2",
     "eslint": "10.4.1",
     "eslint-plugin-i18next": "6.1.1",
     "eslint-plugin-react-hooks": "7.1.1",
     "license-checker": "25.0.1",
+    "msw": "2.7.0",
     "typescript": "7.0.2",
     "vite": "5.3.1",
-    "vitest": "5.0.0"
+    "vitest": "5.0.0",
+    "zod": "3.24.1"
   }
 }

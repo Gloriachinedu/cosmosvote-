@@ -84,8 +84,16 @@ data "archive_file" "csp_reporter" {
 }
 
 locals {
-  bucket_name = "cosmosvote-frontend-${var.environment}"
-  origin_id   = "cosmosvote-s3-${var.environment}"
+  bucket_name        = "cosmosvote-frontend-${var.environment}"
+  canary_bucket_name = "cosmosvote-frontend-canary-${var.environment}"
+  origin_id          = "cosmosvote-s3-${var.environment}"
+  canary_origin_id   = "cosmosvote-s3-canary-${var.environment}"
+  origin_group_id    = "cosmosvote-origin-group-${var.environment}"
+
+  # When canary traffic is 0% the distribution serves exclusively from the
+  # stable origin; otherwise traffic is split via the weighted origin group.
+  use_origin_group = var.canary_traffic_weight > 0
+  default_origin   = local.use_origin_group ? local.origin_group_id : local.origin_id
 }
 
 # ─── S3 bucket ────────────────────────────────────────────────────────────────
@@ -104,6 +112,27 @@ resource "aws_s3_bucket_public_access_block" "frontend" {
 
 resource "aws_s3_bucket_versioning" "frontend" {
   bucket = aws_s3_bucket.frontend.id
+  versioning_configuration { status = "Enabled" }
+}
+
+# ─── Canary S3 bucket ─────────────────────────────────────────────────────────
+# Holds the candidate frontend build while a canary deployment is in progress.
+# CloudFront routes `canary_traffic_weight` percent of requests here.
+resource "aws_s3_bucket" "frontend_canary" {
+  bucket        = local.canary_bucket_name
+  force_destroy = var.environment != "production"
+}
+
+resource "aws_s3_bucket_public_access_block" "frontend_canary" {
+  bucket                  = aws_s3_bucket.frontend_canary.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_versioning" "frontend_canary" {
+  bucket = aws_s3_bucket.frontend_canary.id
   versioning_configuration { status = "Enabled" }
 }
 
@@ -239,6 +268,25 @@ resource "aws_s3_bucket_policy" "frontend" {
   })
 }
 
+resource "aws_s3_bucket_policy" "frontend_canary" {
+  bucket = aws_s3_bucket.frontend_canary.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AllowCloudFront"
+      Effect    = "Allow"
+      Principal = { Service = "cloudfront.amazonaws.com" }
+      Action    = "s3:GetObject"
+      Resource  = "${aws_s3_bucket.frontend_canary.arn}/*"
+      Condition = {
+        StringEquals = {
+          "AWS:SourceArn" = aws_cloudfront_distribution.frontend.arn
+        }
+      }
+    }]
+  })
+}
+
 # ─── CloudFront cache policies ────────────────────────────────────────────────
 
 # Immutable static assets (JS, CSS, fonts, images) — Vite content-addresses
@@ -278,6 +326,38 @@ resource "aws_cloudfront_cache_policy" "no_cache_html" {
   }
 }
 
+# ─── CloudFront origin group (canary traffic splitting) ───────────────────────
+# Weighted origin group that splits traffic between the stable and canary
+# buckets. `canary_traffic_weight` is the percentage (0-100) of requests sent
+# to the canary origin; the stable origin receives the remainder.
+resource "aws_cloudfront_origin_group" "frontend" {
+  name = local.origin_group_id
+
+  origin {
+    origin_id = local.origin_id
+    # Stable origin always keeps at least 1% so the group is valid even when
+    # the canary is at 100%.
+    weight = max(1, 100 - var.canary_traffic_weight)
+  }
+
+  origin {
+    origin_id = local.canary_origin_id
+    weight    = max(1, var.canary_traffic_weight)
+  }
+
+  failover_criteria {
+    status_codes = [500, 502, 503, 504]
+  }
+
+  member {
+    origin_id = local.origin_id
+  }
+
+  member {
+    origin_id = local.canary_origin_id
+  }
+}
+
 # ─── CloudFront distribution ──────────────────────────────────────────────────
 resource "aws_cloudfront_distribution" "frontend" {
   enabled             = true
@@ -291,12 +371,18 @@ resource "aws_cloudfront_distribution" "frontend" {
     origin_access_control_id = aws_cloudfront_origin_access_control.frontend.id
   }
 
+  origin {
+    domain_name              = aws_s3_bucket.frontend_canary.bucket_regional_domain_name
+    origin_id                = local.canary_origin_id
+    origin_access_control_id = aws_cloudfront_origin_access_control.frontend.id
+  }
+
   # ── Ordered behaviour 1: content-addressed static assets ───────────────────
   # Vite emits all hashed assets into /assets/. These files get a 1-year
   # immutable cache and are Brotli/gzip compressed at the edge.
   ordered_cache_behavior {
     path_pattern           = "/assets/*"
-    target_origin_id       = local.origin_id
+    target_origin_id       = local.default_origin
     viewer_protocol_policy = "redirect-to-https"
     allowed_methods        = ["GET", "HEAD"]
     cached_methods         = ["GET", "HEAD"]
@@ -309,7 +395,7 @@ resource "aws_cloudfront_distribution" "frontend" {
   # index.html is always served fresh (TTL 0) so new deployments propagate
   # instantly without requiring an explicit cache invalidation.
   default_cache_behavior {
-    target_origin_id       = local.origin_id
+    target_origin_id       = local.default_origin
     viewer_protocol_policy = "redirect-to-https"
     allowed_methods        = ["GET", "HEAD"]
     cached_methods         = ["GET", "HEAD"]
@@ -339,6 +425,53 @@ resource "aws_cloudfront_distribution" "frontend" {
   }
 }
 
+# ─── Container registry (ECR) ─────────────────────────────────────────────────
+# Docker images are pushed to ECR on every CI build. The lifecycle policy below
+# keeps storage (and cost) bounded by expiring old tags and untagged layers.
+resource "aws_ecr_repository" "app" {
+  name                 = "cosmosvote-${var.environment}"
+  image_tag_mutability = "MUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "app" {
+  repository = aws_ecr_repository.app.name
+
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Keep only the last ${var.registry_keep_last_tags} tagged images"
+        selection = {
+          tagStatus     = "tagged"
+          tagPrefixList = ["*"]
+          countType     = "imageCountMoreThan"
+          countNumber   = var.registry_keep_last_tags
+        }
+        action = {
+          type = "expire"
+        }
+      },
+      {
+        rulePriority = 2
+        description  = "Expire untagged images after ${var.registry_untagged_expiry_days} days"
+        selection = {
+          tagStatus   = "untagged"
+          countType   = "sinceImagePushed"
+          countUnit   = "days"
+          countNumber = var.registry_untagged_expiry_days
+        }
+        action = {
+          type = "expire"
+        }
+      },
+    ]
+  })
+}
+
 # ─── GitHub branch protection ─────────────────────────────────────────────────
 # Branch protection for `main` is managed in code so it is version-controlled
 # and cannot be silently removed from the GitHub UI.
@@ -359,10 +492,24 @@ resource "github_branch_protection" "main" {
     contexts = var.required_status_checks
   }
 
+  # Every commit must carry a verified signature.
+  require_signed_commits = var.require_signed_commits
+
   # No force pushes and no branch deletion.
   allows_force_pushes = false
   allows_deletions    = false
 
   # Require conversation resolution before merging.
   require_conversation_resolution = true
+}
+
+# Release branches: require signed commits and block history rewrites.
+resource "github_branch_protection" "release" {
+  repository_id = var.github_repository
+  pattern       = "release/*"
+
+  require_signed_commits = var.require_signed_commits
+
+  allows_force_pushes = false
+  allows_deletions    = false
 }

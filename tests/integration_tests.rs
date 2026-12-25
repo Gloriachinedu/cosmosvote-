@@ -460,3 +460,77 @@ fn test_snapshot_voting_fixed_at_proposal_creation() {
     // Total votes should be 3M + 2M (snapshot), not 1M + 4M (current)
     assert_eq!(proposal.votes_yes, 5_000_000i128);
 }
+
+// ---------------------------------------------------------------------------
+// Contract Upgrade Smoke Test (Issue #502)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_contract_upgrade_preserves_state() {
+    let env = Env::default();
+    let (gov, _token, admin, voter1, voter2, voter3) = setup_contracts(&env);
+
+    // 1. Populate state: create a proposal with known fields
+    let title = String::from_str(&env, "Upgrade smoke test proposal");
+    let description = String::from_str(&env, "Verify state survives upgrade");
+    let quorum = 5_000_000i128;
+    let duration = 604_800u64;
+
+    let id = gov
+        .create_proposal(&voter1, &title, &description, &quorum, &duration, &None)
+        .expect("should create proposal");
+    assert_eq!(id, 0);
+
+    // 2. Cast Yes/No/Abstain votes from multiple voters
+    gov.cast_vote(&voter1, &id, &Vote::Yes).expect("voter1 votes yes");
+    gov.cast_vote(&voter2, &id, &Vote::No).expect("voter2 votes no");
+    gov.cast_vote(&voter3, &id, &Vote::Abstain).expect("voter3 abstains");
+
+    // 3. Snapshot pre-upgrade state
+    let config_before = gov.get_config();
+    let proposal_before = gov.get_proposal(id).expect("should get proposal");
+    let vote1_before = gov.get_vote(&id, &voter1);
+    let vote2_before = gov.get_vote(&id, &voter2);
+    let vote3_before = gov.get_vote(&id, &voter3);
+    let count_before = gov.get_proposal_count();
+    let version_before = gov.version();
+
+    assert_eq!(proposal_before.title, title);
+    assert_eq!(proposal_before.description, description);
+    assert_eq!(proposal_before.quorum, quorum);
+    assert_eq!(proposal_before.votes_yes, 3_000_000i128);
+    assert_eq!(proposal_before.votes_no, 2_000_000i128);
+    assert_eq!(proposal_before.votes_abstain, 1_000_000i128);
+    assert_eq!(count_before, 1u32);
+    assert_eq!(vote1_before, Some(Vote::Yes));
+    assert_eq!(vote2_before, Some(Vote::No));
+    assert_eq!(vote3_before, Some(Vote::Abstain));
+
+    // 4. Non-admin upgrade must fail with NotAdmin
+    let new_wasm_hash = [7u8; 32];
+    let non_admin_result = gov.try_upgrade(&voter1, &new_wasm_hash);
+    assert_eq!(non_admin_result, Err(Ok(GovernanceError::NotAdmin)));
+
+    // 5. Admin upgrade succeeds
+    gov.upgrade(&admin, &new_wasm_hash).expect("admin upgrade should succeed");
+
+    // 6. Verify all pre-upgrade state is still readable and unchanged
+    let config_after = gov.get_config();
+    assert_eq!(config_after, config_before);
+
+    let proposal_after = gov.get_proposal(id).expect("should get proposal after upgrade");
+    assert_eq!(proposal_after, proposal_before);
+    assert_eq!(proposal_after.title, title);
+    assert_eq!(proposal_after.description, description);
+    assert_eq!(proposal_after.quorum, quorum);
+    assert_eq!(proposal_after.votes_yes, 3_000_000i128);
+    assert_eq!(proposal_after.votes_no, 2_000_000i128);
+    assert_eq!(proposal_after.votes_abstain, 1_000_000i128);
+
+    assert_eq!(gov.get_vote(&id, &voter1), Some(Vote::Yes));
+    assert_eq!(gov.get_vote(&id, &voter2), Some(Vote::No));
+    assert_eq!(gov.get_vote(&id, &voter3), Some(Vote::Abstain));
+
+    assert_eq!(gov.get_proposal_count(), count_before);
+    assert_eq!(gov.version(), version_before);
+}

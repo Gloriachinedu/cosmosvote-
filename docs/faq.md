@@ -11,7 +11,15 @@ A: The token contract is SEP-41 compatible.
 **Q: Can I use an existing token instead of deploying the CosmosVote token?**
 A: Yes. The governance contract accepts any SEP-41-compatible token address at initialization.
 
+**Q: What does a contract error code mean?**
+A: See the [Error Reference](./errors.md) for every code, its cause, and how to resolve it.
+
+**Q: I run a DAO and am not a developer. Where do I start?**
+A: Read the [DAO Operator Guide](./operator-guide.md).
+
 ## Proposals
+
+> **New to governance?** If you are a DAO member or token holder looking for a plain-language walkthrough of how proposals, voting power, quorum, and execution work, start with the [Governance Model Explainer](governance-explainer.md). It has no code and includes diagrams.
 
 **Q: Who can create a proposal?**
 A: Any address with a token balance >= `min_proposal_balance` (0 = anyone).
@@ -122,6 +130,20 @@ A: Simulation runs the transaction locally against the current ledger state befo
 - The contract is paused by the admin (all state-changing operations blocked).
 
 Check the error code in the simulation response for the exact reason.
+
+### Why am I getting `VotingStillOpen` when finalising?
+
+You called `finalise()` before the proposal's voting period ended. A proposal can only be finalized once the ledger timestamp is strictly past its `end_time`, even if quorum has already been met.
+
+To fix it, read `end_time` (a Unix timestamp in seconds) from the proposal, wait until it has passed, and try again:
+```bash
+stellar contract invoke --id "$GOVERNANCE_CONTRACT_ID" \
+  -- get_proposal --proposal_id <ID>
+```
+
+After `end_time`, `finalise()` is permissionless: anyone can call it, not just the proposer or admin.
+
+See [`VotingStillOpen` in the error reference](./errors.md#votingstillopen--code-24) for details.
 
 ---
 

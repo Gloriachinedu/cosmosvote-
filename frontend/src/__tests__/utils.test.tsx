@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { formatTokenAmount, sanitizeWalletMessage } from '../utils';
+import MyVotes from '../components/MyVotes';
 
 describe('formatTokenAmount', () => {
   it('formats integer amounts with no decimals', () => {
@@ -92,6 +93,53 @@ describe('sanitizeWalletMessage', () => {
   });
 });
 
+// --- Field-level sanitization tests (issue #526) ---
+
+describe('sanitizeWalletMessage field coverage', () => {
+  const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+  const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/;
+
+  it('sanitizes cancellation reason', () => {
+    const output = sanitizeWalletMessage('Cancelled\u0000: заказ 🚀\u001b');
+    expect(PRINTABLE_ASCII.test(output)).toBe(true);
+    expect(CONTROL_CHARS.test(output)).toBe(false);
+    expect(output).not.toContain('\u0000');
+    expect(output).not.toContain('\u001b');
+    expect(output).not.toContain('🚀');
+    expect(output).not.toContain('з');
+    expect(output).toContain('Cancelled');
+  });
+
+  it('sanitizes choice labels', () => {
+    const output = sanitizeWalletMessage('Option A\u0007 — 選択肢 🎉\u007f');
+    expect(PRINTABLE_ASCII.test(output)).toBe(true);
+    expect(CONTROL_CHARS.test(output)).toBe(false);
+    expect(output).not.toContain('\u0007');
+    expect(output).not.toContain('\u007f');
+    expect(output).not.toContain('🎉');
+    expect(output).not.toContain('選');
+    expect(output).toContain('Option A');
+  });
+
+  it('sanitizes discussion URL', () => {
+    const output = sanitizeWalletMessage('https://example.com/discussion\u0000?q=1\u0085');
+    expect(PRINTABLE_ASCII.test(output)).toBe(true);
+    expect(CONTROL_CHARS.test(output)).toBe(false);
+    expect(output).not.toContain('\u0000');
+    expect(output).not.toContain('\u0085');
+    expect(output).toContain('https://example.com/discussion');
+  });
+
+  it('truncates overly long cancellation reasons, choice labels and discussion URLs', () => {
+    for (const field of ['A'.repeat(1000), 'B'.repeat(1000), 'C'.repeat(1000)]) {
+      const output = sanitizeWalletMessage(field);
+      expect(output.length).toBeLessThanOrEqual(256);
+      expect(PRINTABLE_ASCII.test(output)).toBe(true);
+      expect(CONTROL_CHARS.test(output)).toBe(false);
+    }
+  });
+});
+
 // --- Memoisation tests for proposal filter/sort (issue #389) ---
 
 type Proposal = { id: number; title: string; status: string };
@@ -178,5 +226,36 @@ describe('proposal list memoisation', () => {
     expect(filterSpy).toHaveBeenCalledTimes(3);
     const passedTitles = screen.getAllByTestId('proposal').map((el) => el.textContent);
     expect(passedTitles).toEqual(['Beta treasury']);
+  });
+});
+
+// --- MyVotes empty state rendering (issue #612) ---
+
+describe('MyVotes empty state', () => {
+  const EMPTY_MESSAGE = "You haven't voted on any proposals yet.";
+
+  it('renders the empty state when there are no proposals and no votes', () => {
+    const { container } = render(
+      <MyVotes proposals={[]} votedMap={new Map()} decimals={7} loading={false} />,
+    );
+
+    expect(screen.getByText(EMPTY_MESSAGE)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain(EMPTY_MESSAGE);
+    expect(container).toMatchSnapshot();
+  });
+
+  it('renders the empty state when proposals exist but votedMap is empty', () => {
+    const proposals = [
+      { id: 1, title: 'Alpha upgrade', status: 'active' },
+      { id: 2, title: 'Beta treasury', status: 'passed' },
+    ];
+
+    const { container } = render(
+      <MyVotes proposals={proposals} votedMap={new Map()} decimals={7} loading={false} />,
+    );
+
+    expect(screen.getByText(EMPTY_MESSAGE)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain(EMPTY_MESSAGE);
+    expect(container).toMatchSnapshot();
   });
 });

@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
-import type { Proposal, ProposalState, VoteRecord } from './types';
+import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import type { Proposal, VoteRecord } from './types';
 import { fetchAllProposals, fetchTokenDecimals, checkRpcReachability } from './api';
 import { ProposalCard } from './components/ProposalCard';
 import { ProposalSkeleton } from './components/ProposalSkeleton';
@@ -8,7 +9,14 @@ import { UserDashboard } from './components/UserDashboard';
 import { DashboardSkeleton } from './components/DashboardSkeleton';
 import { TreasurySkeleton } from './components/TreasurySkeleton';
 import { Pagination } from './components/Pagination';
+import {
+  ProposalStatusTabs,
+  statusFromQuery,
+  statusToQuery,
+  type StatusFilter,
+} from './components/ProposalStatusTabs';
 import { ConnectWalletModal } from './components/ConnectWalletModal';
+import { CookieConsent } from './components/CookieConsent';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AriaLive } from './components/AriaLive';
 import { ACTIVE_NETWORK } from './config';
@@ -18,20 +26,35 @@ import { useMeta } from './useMeta';
 import { useWallet } from './WalletContext';
 import { useProposalStore } from './store/proposalStore';
 import { useI18n } from './I18nContext';
+import { useDebounce } from './hooks/useDebounce';
+import { usePWAInstall } from './usePWAInstall';
 import './responsive.css';
 
 // Lazy-loaded heavy tab components (Issue #396) — split into separate chunks so
 // they are only fetched when the user actually visits the relevant tab.
 const GovernanceAnalytics = lazy(() => import('./components/GovernanceAnalytics'));
 const DelegationPanel = lazy(() => import('./components/DelegationPanel'));
+const ProposerProfile = lazy(() => import('./components/ProposerProfile'));
+const TimelineView = lazy(() => import('./components/TimelineView'));
 
-const ALL_STATES: ProposalState[] = ['Active', 'Passed', 'Rejected', 'Executed', 'Cancelled'];
 const PAGE_SIZE = 10;
+
+// Proposal list sort options (Issue #592)
+type SortOption = 'newest' | 'oldest' | 'votes' | 'quorum';
+const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'votes', 'quorum'];
+const DEFAULT_SORT: SortOption = 'newest';
+
+function parseSortFromUrl(): SortOption {
+  const sp = new URLSearchParams(window.location.search);
+  const raw = sp.get('sort');
+  return raw && (SORT_OPTIONS as string[]).includes(raw) ? (raw as SortOption) : DEFAULT_SORT;
+}
 
 // Admin address — in production this would come from the contract or environment config
 const ADMIN_ADDRESS = import.meta.env.VITE_ADMIN_ADDRESS ?? null;
 
 type AppTab = 'proposals' | 'dashboard' | 'treasury';
+type ProposalLayout = 'grid' | 'timeline';
 
 // Parse a proposal id from `/?proposal=<id>` or `/proposals/<id>` (Issue #394)
 function parseProposalIdFromUrl(): string | null {
@@ -39,6 +62,12 @@ function parseProposalIdFromUrl(): string | null {
   const fromQuery = sp.get('proposal');
   if (fromQuery) return fromQuery;
   const match = window.location.pathname.match(/^\/proposals\/([^/]+)\/?$/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+// Parse a proposer address from `/proposer/:address` (Issue #542)
+function parseProposerAddressFromUrl(): string | null {
+  const match = window.location.pathname.match(/^\/proposer\/([^/]+)\/?$/);
   return match ? decodeURIComponent(match[1]) : null;
 }
 
@@ -57,7 +86,10 @@ export default function App() {
   );
 
   const { theme, setTheme } = useTheme();
-  const [proposals, setProposals] = useState<Proposal[]>([]);
+  // The proposal list is the single source of truth in proposalStore; the
+  // status filter tabs (issue #541) filter this exact collection by state.
+  const proposals = useProposalStore(s => s.proposals);
+  const setProposals = useProposalStore(s => s.setProposals);
   const [decimals, setDecimals] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
@@ -68,34 +100,40 @@ export default function App() {
   // Initialise from query string so deep links and browser back/forward work.
   const params = new URLSearchParams(window.location.search);
   const [search, setSearch] = useState(params.get('q') ?? '');
-  const [stateFilter, setStateFilter] = useState<ProposalState | 'All'>(
-    (params.get('state') as ProposalState | 'All') ?? 'All'
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    statusFromQuery(params.get('status'))
   );
   const [page, setPage] = useState(Number(params.get('page') ?? 1) || 1);
+  // Sort order, synced to `?sort=` (Issue #592)
+  const [sort, setSort] = useState<SortOption>(() => parseSortFromUrl());
 
   // Debounced search — 300 ms delay (Issue #17)
   const debouncedSearch = useDebounce(search, 300);
 
-  // Sync search + stateFilter + page to URL without triggering a navigation (Issue #17 + #377)
+  // Sync search + status tab + page to URL without navigation (Issue #17 + #377 + #541)
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     if (debouncedSearch) sp.set('q', debouncedSearch); else sp.delete('q');
-    if (stateFilter !== 'All') sp.set('state', stateFilter); else sp.delete('state');
+    if (statusFilter !== 'All') sp.set('status', statusToQuery(statusFilter)); else sp.delete('status');
     if (page > 1) sp.set('page', String(page)); else sp.delete('page');
+    if (sort !== DEFAULT_SORT) sp.set('sort', sort); else sp.delete('sort');
     const newSearch = sp.toString();
     const newUrl = newSearch ? `?${newSearch}` : window.location.pathname;
     window.history.replaceState(null, '', newUrl);
-  }, [debouncedSearch, stateFilter, page]);
+  }, [debouncedSearch, statusFilter, page]);
 
-  // Restore state from URL on popstate (browser back/forward) (Issue #17 + #377)
+  // Restore state from URL on popstate (browser back/forward) (Issue #17 + #377 + #592)
   useEffect(() => {
     const onPop = () => {
       const sp = new URLSearchParams(window.location.search);
       setSearch(sp.get('q') ?? '');
-      setStateFilter((sp.get('state') as ProposalState | 'All') ?? 'All');
+      setStatusFilter(statusFromQuery(sp.get('status')));
       setPage(Number(sp.get('page') ?? 1) || 1);
+      setSort(parseSortFromUrl());
       // Deep-link: browser back closes the modal / restores the list
       setProposalIdParam(parseProposalIdFromUrl());
+      // Deep-link: browser back restores/clears the proposer profile view
+      setProposerAddress(parseProposerAddressFromUrl());
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -105,6 +143,10 @@ export default function App() {
   const [selected, setSelected] = useState<Proposal | null>(null);
   // Deep-link (Issue #394): id parsed from URL, plus not-found flag
   const [proposalIdParam, setProposalIdParam] = useState<string | null>(() => parseProposalIdFromUrl());
+  // Deep-link (Issue #542): proposer address parsed from `/proposer/:address`
+  const [proposerAddress, setProposerAddress] = useState<string | null>(() => parseProposerAddressFromUrl());
+  // Layout toggle for the proposal listing (Issue #547)
+  const [layout, setLayout] = useState<ProposalLayout>('grid');
   const [proposalNotFound, setProposalNotFound] = useState(false);
   const [rpcWarning, setRpcWarning] = useState<string | null>(null);
   const [showFullAddress, setShowFullAddress] = useState(false);
@@ -170,6 +212,18 @@ export default function App() {
     }
   }, [loading, proposals, proposalIdParam]);
 
+  // Open the proposer profile page and push a deep-link history entry (Issue #542)
+  const openProposer = (address: string) => {
+    setProposerAddress(address);
+    window.history.pushState(null, '', `/proposer/${encodeURIComponent(address)}`);
+  };
+
+  // Leave the proposer profile page (Issue #542)
+  const closeProposer = () => {
+    setProposerAddress(null);
+    window.history.pushState(null, '', '/');
+  };
+
   // Open the detail modal and push a deep-link history entry (Issue #394)
   const openProposal = (proposal: Proposal) => {
     setProposalNotFound(false);
@@ -193,23 +247,39 @@ export default function App() {
     window.scrollTo({ top: scrollPositionRef.current });
   };
 
+  // Sort the loaded proposals client-side before filtering/pagination (Issue #592)
+  const sortedProposals = useMemo(() => {
+    const list = [...proposals];
+    switch (sort) {
+      case 'oldest':
+        return list.sort((a, b) => Number(a.id) - Number(b.id));
+      case 'votes':
+        return list.sort((a, b) => (b.votesFor + b.votesAgainst) - (a.votesFor + a.votesAgainst));
+      case 'quorum':
+        return list.sort((a, b) => (b.quorumReached ? 1 : 0) - (a.quorumReached ? 1 : 0));
+      case 'newest':
+      default:
+        return list.sort((a, b) => Number(b.id) - Number(a.id));
+    }
+  }, [proposals, sort]);
+
   // Filter computation memoised on the inputs that actually affect the result
   // set (Issue #389). Unrelated state changes (polling updates, theme, etc.)
   // do not recompute this.
   const filtered = useMemo(() => {
     return proposals.filter(p => {
-      const matchState = stateFilter === 'All' || p.state === stateFilter;
+      const matchStatus = statusFilter === 'All' || p.state === statusFilter;
       const q = debouncedSearch.toLowerCase();
       const matchSearch = !q || p.title.toLowerCase().includes(q) || p.description.toLowerCase().includes(q);
-      return matchState && matchSearch;
+      return matchStatus && matchSearch;
     });
-  }, [proposals, debouncedSearch, stateFilter]);
+  }, [proposals, debouncedSearch, statusFilter]);
 
-  // Reset to page 1 whenever search or filter changes so the user always
+  // Reset to page 1 whenever search, filter or sort changes so the user always
   // starts at the beginning of the new result set.
   useEffect(() => {
     setPage(1);
-  }, [search, stateFilter]);
+  }, [search, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
 
@@ -224,7 +294,11 @@ export default function App() {
 
   // ── Virtualised proposal list (Issue #408) ──────────────────────────────
   const listRef = useRef<HTMLDivElement>(null);
-  const { restoreProposalScrollOffset, setProposalScrollOffset } = useProposalStore();
+  // Scroll offset is kept locally so it survives opening/closing a detail view.
+  const restoreProposalScrollOffset = useCallback(() => scrollPositionRef.current, []);
+  const setProposalScrollOffset = useCallback((offset: number) => {
+    scrollPositionRef.current = offset;
+  }, []);
 
   const virtualizer = useVirtualizer({
     count: pagedProposals.length,
@@ -295,6 +369,11 @@ export default function App() {
     refreshBalance().catch(() => {});
   };
 
+  // Refresh proposals (used by analytics refresh + participation score, Issue #543)
+  const refreshProposals = () => {
+    fetchAllProposals().then(setProposals).catch(() => {});
+  };
+
   // Simulate loading state transitions for dashboard and treasury tabs.
   // In production these would drive real fetch calls (e.g. fetchVoteHistory,
   // fetchTreasuryBalance). The skeleton is shown while loadingDashboard /
@@ -322,7 +401,9 @@ export default function App() {
       {/* Header */}
       <header style={{ background: 'var(--bg-header)', color: 'var(--text-header)', padding: '1rem 2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.5rem' }}>🌌 {t('app.title')}</h1>
+          <h1 style={{ margin: 0, fontSize: '1.5rem' }}>
+            <span aria-hidden="true">🌌</span> {t('app.title')}
+          </h1>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-header-sub)' }}>{t('app.subtitle', { network: ACTIVE_NETWORK })}</span>
         </div>
         {ACTIVE_NETWORK === 'testnet' && (
@@ -332,7 +413,7 @@ export default function App() {
           {/* PWA install banner — shown on supported browsers (Issue #24) */}
           {canInstall && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(74,144,226,0.15)', border: '1px solid #4A90E2', borderRadius: 6, padding: '0.25rem 0.6rem' }}>
-              <span style={{ fontSize: '0.8rem' }}>📲</span>
+              <span style={{ fontSize: '0.8rem' }} aria-hidden="true">📲</span>
               <button onClick={install} style={{ background: '#4A90E2', color: '#fff', border: 'none', borderRadius: 4, padding: '0.3rem 0.7rem', cursor: 'pointer', fontSize: '0.75rem' }}>{t('app.install')}</button>
               <button onClick={dismiss} aria-label={t('app.dismissInstallPrompt')} style={{ background: 'none', border: 'none', color: 'var(--text-header-sub)', cursor: 'pointer', fontSize: '0.85rem', padding: '0 0.2rem' }}>✕</button>
             </div>
@@ -355,7 +436,7 @@ export default function App() {
             onFocus={e => { (e.currentTarget as HTMLButtonElement).style.outline = '2px solid #60a5fa'; (e.currentTarget as HTMLButtonElement).style.outlineOffset = '2px'; }}
             onBlur={e => { (e.currentTarget as HTMLButtonElement).style.outline = 'none'; }}
           >
-            {theme === 'dark' ? '☀️' : '🌙'}
+            <span aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
             <span style={{ marginLeft: '0.3rem', fontSize: '0.75rem' }}>
               {theme === 'dark' ? t('app.theme.light') : t('app.theme.dark')}
             </span>
@@ -397,9 +478,28 @@ export default function App() {
       </header>
 
       <ErrorBoundary>
-        <main style={{ maxWidth: 900, margin: '0 auto', padding: '2rem 1rem' }}>
+        <main id="main-content" tabIndex={-1} style={{ maxWidth: 900, margin: '0 auto', padding: '2rem 1rem' }}>
+
+          {/* ── Proposer profile page (Issue #542) ── */}
+          {proposerAddress && (
+            <Suspense fallback={<ProposalSkeleton />}>
+              <ProposerProfile
+                address={proposerAddress}
+                proposals={proposals}
+                decimals={decimals}
+                loading={loading}
+                onBack={closeProposer}
+                onOpenProposal={(p) => {
+                  scrollPositionRef.current = window.scrollY;
+                  openProposal(p);
+                }}
+              />
+            </Suspense>
+          )}
 
           {/* ── Tab navigation ── */}
+          {!proposerAddress && (
+          <>
           <nav
             aria-label={t('app.nav.sections')}
             style={{ display: 'flex', gap: '0.25rem', marginBottom: '1.5rem', borderBottom: '2px solid var(--border-color, #e2e8f0)' }}
@@ -445,6 +545,7 @@ export default function App() {
                   votedMap={votedMap}
                   onCreateProposal={() => setActiveTab('proposals')}
                   onDisconnect={disconnect}
+                  onRefreshProposals={refreshProposals}
                 />
                 </ErrorBoundary>
               )
@@ -476,16 +577,14 @@ export default function App() {
               style={{ flex: 1, minWidth: 200, padding: '0.5rem 0.75rem', border: '1px solid var(--input-border)', borderRadius: 6, fontSize: '0.875rem', background: 'var(--bg-input)', color: 'var(--text-primary)' }}
               aria-label={t('app.search.ariaLabel')}
             />
-            <select
-              value={stateFilter}
-              onChange={e => setStateFilter(e.target.value as ProposalState | 'All')}
-              style={{ padding: '0.5rem 0.75rem', border: '1px solid var(--input-border)', borderRadius: 6, fontSize: '0.875rem', background: 'var(--bg-input)', color: 'var(--text-primary)' }}
-              aria-label={t('app.filter.ariaLabel')}
-            >
-              <option value="All">{t('app.filter.allStates')}</option>
-              {ALL_STATES.map(s => <option key={s} value={s}>{t(`proposal.state.${s}`)}</option>)}
-            </select>
           </div>
+
+          {/* Status filter tabs (issue #541) — above the proposal list */}
+          <ProposalStatusTabs
+            proposals={proposals}
+            active={statusFilter}
+            onChange={setStatusFilter}
+          />
 
           {rpcWarning && (
             <div style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', borderRadius: 8, padding: '1rem', marginBottom: '1rem' }}>
@@ -510,34 +609,32 @@ export default function App() {
 
           {error && <p style={{ textAlign: 'center', color: '#dc2626', marginBottom: '1rem' }}>{t('app.error.prefix')} {error}</p>}
 
-          <div style={{ display: 'grid', gap: '1rem' }}>
-            {loading && (
-              <>
-                {progress && (
-                  <p style={{ textAlign: 'center', color: '#64748b', fontSize: '0.875rem' }}>
-                    {t('app.loading.proposals', { loaded: progress.loaded, total: progress.total })}
-                  </p>
-                )}
-                <ProposalSkeleton />
-                <ProposalSkeleton />
-                <ProposalSkeleton />
-              </>
-            )}
-            {!loading && !error && filtered.length === 0 && (
-              <p style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{t('app.empty.noProposals')}</p>
-            )}
-            {!loading && pagedProposals.map(p => (
-              <ProposalCard
-                key={String(p.id)}
-                proposal={p}
-                decimals={decimals}
-                onClick={(e) => {
-                  triggerRef.current = e?.currentTarget as HTMLElement ?? null;
-                  // Preserve scroll position so it can be restored when detail closes
-                  scrollPositionRef.current = window.scrollY;
-                  openProposal(p);
-                }}
-              >
+          {loading && (
+            <div style={{ display: 'grid', gap: '1rem' }}>
+              {progress && (
+                <p style={{ textAlign: 'center', color: '#64748b', fontSize: '0.875rem' }}>
+                  {t('app.loading.proposals', { loaded: progress.loaded, total: progress.total })}
+                </p>
+              )}
+              <ProposalSkeleton />
+              <ProposalSkeleton />
+              <ProposalSkeleton />
+            </div>
+          )}
+          {!loading && !error && filtered.length === 0 && (
+            <p style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{t('app.empty.noProposals')}</p>
+          )}
+          {!loading && pagedProposals.length > 0 && (
+            <div
+              ref={listRef}
+              onScroll={handleListScroll}
+              onKeyDown={handleListKeyDown}
+              role="list"
+              aria-label="Proposals"
+              tabIndex={-1}
+              style={{ height: '70vh', overflowY: 'auto', position: 'relative' }}
+            >
+              <div style={{ height: virtualizer.getTotalSize(), width: '100%', position: 'relative' }}>
                 {virtualizer.getVirtualItems().map(virtualRow => {
                   const p = pagedProposals[virtualRow.index];
                   return (
@@ -561,10 +658,9 @@ export default function App() {
                         data-virtual-index={virtualRow.index}
                         onClick={(e) => {
                           triggerRef.current = e?.currentTarget as HTMLElement ?? null;
-                          // Preserve scroll position so it can be restored when detail closes
                           scrollPositionRef.current = listRef.current?.scrollTop ?? 0;
                           setProposalScrollOffset(scrollPositionRef.current);
-                          setSelected(p);
+                          openProposal(p);
                         }}
                       />
                     </div>
@@ -593,11 +689,11 @@ export default function App() {
               proposals={proposals}
               decimals={decimals}
               votedMap={votedMapBigInt}
-              onRefresh={() =>
-                fetchAllProposals().then(setProposals).catch(() => {})
-              }
+              onRefresh={refreshProposals}
             />
             </ErrorBoundary>
+          )}
+            </>
           )}
         </main>
       </ErrorBoundary>

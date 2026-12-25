@@ -145,3 +145,139 @@ export function validateNotificationSubscription(
 
   return errors;
 }
+
+// ---------------------------------------------------------------------------
+// Proposal comment sanitization & validation
+// ---------------------------------------------------------------------------
+
+/** Maximum length (in characters) of a stored proposal comment. */
+export const MAX_COMMENT_LENGTH = 2000;
+
+/** Default and maximum page sizes for comment pagination. */
+export const DEFAULT_COMMENT_PAGE_SIZE = 20;
+export const MAX_COMMENT_PAGE_SIZE = 100;
+
+/**
+ * Stellar StrKey public key pattern: 'G' followed by 55 base32 characters.
+ */
+const STELLAR_ADDRESS_RE = /^G[A-Z2-7]{55}$/;
+
+/**
+ * Sanitize raw comment content for storage.
+ *
+ * - Strips <script>/<style> blocks including their contents
+ * - Strips all remaining HTML tags
+ * - Removes control characters (except newlines and tabs)
+ * - Collapses runs of whitespace (preserving single newlines)
+ * - Trims and enforces MAX_COMMENT_LENGTH
+ *
+ * Non-string input yields an empty string.
+ */
+export function sanitizeCommentContent(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+
+  let out = raw;
+
+  // Remove script/style blocks including their inner content.
+  out = out.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  // Also drop any unclosed script/style opening tags and everything after them.
+  out = out.replace(/<(script|style)\b[^>]*>[\s\S]*$/gi, '');
+  // Strip all remaining HTML tags.
+  out = out.replace(/<[^>]*>/g, '');
+  // Remove control characters except \n (0x0A) and \t (0x09).
+  // eslint-disable-next-line no-control-regex
+  out = out.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  // Normalize line endings.
+  out = out.replace(/\r\n?/g, '\n');
+  // Collapse horizontal whitespace runs to a single space.
+  out = out.replace(/[ \t]+/g, ' ');
+  // Collapse 3+ consecutive newlines to at most two.
+  out = out.replace(/\n{3,}/g, '\n\n');
+  // Trim leading/trailing whitespace.
+  out = out.trim();
+
+  if (out.length > MAX_COMMENT_LENGTH) {
+    out = out.slice(0, MAX_COMMENT_LENGTH).trim();
+  }
+
+  return out;
+}
+
+export function validateWalletAddress(value: unknown): ValidationResult {
+  if (typeof value !== 'string' || value.trim() === '') {
+    return { valid: false, error: 'walletAddress must be a non-empty string' };
+  }
+  if (!STELLAR_ADDRESS_RE.test(value.trim())) {
+    return { valid: false, error: 'walletAddress must be a valid Stellar public key' };
+  }
+  return { valid: true };
+}
+
+/**
+ * Validate a raw proposal comment payload.
+ * Returns an array of error strings; empty array means the payload is valid.
+ */
+export function validateCommentPayload(payload: unknown): string[] {
+  if (typeof payload !== 'object' || payload === null) {
+    return ['request body must be a JSON object'];
+  }
+
+  const body = payload as Record<string, unknown>;
+  const errors: string[] = [];
+
+  const walletResult = validateWalletAddress(body['walletAddress']);
+  if (!walletResult.valid && walletResult.error) errors.push(walletResult.error);
+
+  const rawContent = body['content'];
+  if (typeof rawContent !== 'string') {
+    errors.push('content must be a non-empty string');
+  } else {
+    if (rawContent.length > MAX_COMMENT_LENGTH * 4) {
+      errors.push(`content must not exceed ${MAX_COMMENT_LENGTH} characters`);
+    }
+    const sanitized = sanitizeCommentContent(rawContent);
+    if (sanitized.length === 0) {
+      errors.push('content must be a non-empty string');
+    } else if (sanitized.length > MAX_COMMENT_LENGTH) {
+      errors.push(`content must not exceed ${MAX_COMMENT_LENGTH} characters`);
+    }
+  }
+
+  return errors;
+}
+
+export interface PaginationParams {
+  page: number;
+  limit: number;
+  offset: number;
+}
+
+/**
+ * Parse and clamp pagination query parameters.
+ * `page` is 1-based and at least 1; `limit` is clamped to
+ * [1, MAX_COMMENT_PAGE_SIZE] with DEFAULT_COMMENT_PAGE_SIZE as fallback.
+ */
+export function validatePagination(query: unknown): PaginationParams {
+  const q = (typeof query === 'object' && query !== null
+    ? query
+    : {}) as Record<string, unknown>;
+
+  const parsePositiveInt = (value: unknown, fallback: number): number => {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Math.floor(value);
+    }
+    if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+      return parseInt(value.trim(), 10);
+    }
+    return fallback;
+  };
+
+  let page = parsePositiveInt(q['page'], 1);
+  if (!Number.isFinite(page) || page < 1) page = 1;
+
+  let limit = parsePositiveInt(q['limit'], DEFAULT_COMMENT_PAGE_SIZE);
+  if (!Number.isFinite(limit) || limit < 1) limit = DEFAULT_COMMENT_PAGE_SIZE;
+  if (limit > MAX_COMMENT_PAGE_SIZE) limit = MAX_COMMENT_PAGE_SIZE;
+
+  return { page, limit, offset: (page - 1) * limit };
+}
