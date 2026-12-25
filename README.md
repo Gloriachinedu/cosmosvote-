@@ -479,6 +479,8 @@ pub fn accept_admin(env: Env, pending_admin: Address) -> Result<(), ContractErro
 
 The CosmosVote token contract implements the **Stellar Enhancement Proposal 41 (SEP-41)** standard for token contracts on Soroban. This ensures wallet and explorer compatibility for token discovery, display, and transfer operations.
 
+See the [SEP-41 compliance checklist](docs/api/token.md#sep-41-compliance) for implemented methods and deviations.
+
 ### Theoretical Maximum Supply
 
 The token contract stores all balances and the total supply as `i128`. The maximum representable value is `i128::MAX = 170_141_183_460_469_231_731_687_303_715_884_105_727`. Mint operations use `checked_add` to enforce this bound — any mint that would exceed `i128::MAX` returns `ArithmeticOverflow`. In practice, governance vote tallies are bounded by total supply, making arithmetic overflow in `cast_vote` impossible for any valid token supply.
