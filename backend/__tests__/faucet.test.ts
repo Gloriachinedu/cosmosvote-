@@ -10,6 +10,28 @@ import {
   resolveFaucetSecretKey,
   type FaucetConfig,
 } from '../src/faucet';
+import { timingSafeCompare } from '../src/secrets';
+
+describe('timingSafeCompare', () => {
+  it('returns true for equal strings', () => {
+    expect(timingSafeCompare('super-secret-token', 'super-secret-token')).toBe(true);
+  });
+
+  it('returns false for unequal strings of the same length', () => {
+    expect(timingSafeCompare('super-secret-token', 'super-secret-tokeN')).toBe(false);
+  });
+
+  it('returns false for unequal-length strings without throwing', () => {
+    expect(() => timingSafeCompare('short', 'much-longer-secret')).not.toThrow();
+    expect(timingSafeCompare('short', 'much-longer-secret')).toBe(false);
+  });
+
+  it('handles empty-string edge cases', () => {
+    expect(timingSafeCompare('', '')).toBe(true);
+    expect(timingSafeCompare('', 'non-empty')).toBe(false);
+    expect(timingSafeCompare('non-empty', '')).toBe(false);
+  });
+});
 
 describe('FaucetClaimStore', () => {
   let directory: string;
@@ -132,6 +154,36 @@ describe('faucet secret resolution', () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).not.toContain(secret);
   });
+
+  it('reads FAUCET_CLAIM_AMOUNT as a positive integer and defaults when unset', () => {
+    const path = join(directory, 'faucet.key');
+    writeFileSync(path, secret);
+    const env = {
+      FAUCET_SECRET_KEY_FILE: path,
+      FAUCET_ALLOWED_ORIGIN: 'https://app.example',
+      FAUCET_DATABASE_PATH: join(directory, 'claims.sqlite'),
+      FAUCET_TOKEN_CONTRACT_ID: 'C'.repeat(56),
+      FAUCET_RPC_URL: 'https://soroban-testnet.stellar.org',
+    };
+
+    expect(readFaucetConfig(env).amount).toBe(1_000_000_000n);
+    expect(readFaucetConfig({ ...env, FAUCET_CLAIM_AMOUNT: '2500000000' }).amount).toBe(2_500_000_000n);
+  });
+
+  it.each(['0', '-5', '1.5', 'abc', ''])('rejects invalid FAUCET_CLAIM_AMOUNT value %p', value => {
+    const path = join(directory, 'faucet.key');
+    writeFileSync(path, secret);
+    const env = {
+      FAUCET_SECRET_KEY_FILE: path,
+      FAUCET_ALLOWED_ORIGIN: 'https://app.example',
+      FAUCET_DATABASE_PATH: join(directory, 'claims.sqlite'),
+      FAUCET_TOKEN_CONTRACT_ID: 'C'.repeat(56),
+      FAUCET_RPC_URL: 'https://soroban-testnet.stellar.org',
+      FAUCET_CLAIM_AMOUNT: value,
+    };
+
+    expect(() => readFaucetConfig(env)).toThrow(/FAUCET_CLAIM_AMOUNT/);
+  });
 });
 
 describe('faucet endpoint', () => {
@@ -198,6 +250,33 @@ describe('faucet endpoint', () => {
     expect(mint).not.toHaveBeenCalled();
   });
 
+  it('applies required security headers to successful and error responses', async () => {
+    const assertSecurityHeaders = (response: Response) => {
+      const hsts = response.headers.get('strict-transport-security') ?? '';
+      expect(hsts).toContain('max-age=31536000');
+      expect(hsts).toContain('includeSubDomains');
+      expect(response.headers.get('x-frame-options')).toBe('DENY');
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(response.headers.get('referrer-policy')).toBe('strict-origin');
+    };
+
+    const success = await fetch(`${baseUrl}/api/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: config.allowedOrigin },
+      body: JSON.stringify({ address: Keypair.random().publicKey() }),
+    });
+    expect(success.status).toBe(200);
+    assertSecurityHeaders(success);
+
+    const error = await fetch(`${baseUrl}/api/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://attacker.example' },
+      body: JSON.stringify({ address: Keypair.random().publicKey() }),
+    });
+    expect(error.status).toBe(403);
+    assertSecurityHeaders(error);
+  });
+
   it('handles 50 concurrent claims without SQLITE_BUSY errors', async () => {
     const addresses = Array.from({ length: 50 }, () => Keypair.random().publicKey());
 
@@ -215,5 +294,60 @@ describe('faucet endpoint', () => {
       expect(body).not.toMatch(/SQLITE_BUSY/i);
     }
     expect(mint).toHaveBeenCalledTimes(50);
+  });
+});
+
+describe('faucet configurable claim amount', () => {
+  let directory: string;
+  let store: FaucetClaimStore;
+  let server: ReturnType<typeof createFaucetServer>;
+  let baseUrl: string;
+  const mint = jest.fn(async () => 'b'.repeat(64));
+
+  beforeEach(async () => {
+    directory = mkdtempSync(join(tmpdir(), 'cosmosvote-faucet-amount-'));
+    store = new FaucetClaimStore(join(directory, 'claims.sqlite'));
+    mint.mockClear();
+  });
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it('uses the amount configured via FAUCET_CLAIM_AMOUNT in the mint transaction', async () => {
+    const secret = Keypair.random().secret();
+    const keyPath = join(directory, 'faucet.key');
+    writeFileSync(keyPath, secret);
+
+    const config = readFaucetConfig({
+      FAUCET_SECRET_KEY_FILE: keyPath,
+      FAUCET_ALLOWED_ORIGIN: 'https://app.example',
+      FAUCET_DATABASE_PATH: join(directory, 'claims.sqlite'),
+      FAUCET_TOKEN_CONTRACT_ID: 'C'.repeat(56),
+      FAUCET_RPC_URL: 'https://soroban-testnet.stellar.org',
+      FAUCET_CLAIM_AMOUNT: '2500000000',
+    });
+    expect(config.amount).toBe(2_500_000_000n);
+
+    server = createFaucetServer(config, store, mint);
+    await new Promise<void>(resolve => server.listen(0, resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    const response = await fetch(`${baseUrl}/api/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: config.allowedOrigin },
+      body: JSON.stringify({ address: Keypair.random().publicKey() }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(mint).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ amount: 2_500_000_000n }),
+    );
   });
 });

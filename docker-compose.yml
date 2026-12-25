@@ -50,6 +50,13 @@ services:
       - "8001:8000"
     environment:
       - NETWORK=local
+      # Deterministic local network state for E2E tests.
+      - ENABLE_LOGS=true
+      - ENABLE_SOROBAN_RPC=true
+      - NETWORK_PASSPHRASE=Standalone Network ; February 2021
+      # Fixed friendbot/root account funding so Playwright tests can rely on
+      # known balances and contract IDs across runs.
+      - ACCOUNT_SEED=${STELLAR_ACCOUNT_SEED:-}
     command: --local --enable-soroban-rpc
     logging:
       driver: awslogs
@@ -59,18 +66,19 @@ services:
         awslogs-stream-prefix: stellar-node
         awslogs-create-group: "true"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 10s
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 5s
       timeout: 5s
-      retries: 10
-      start_period: 30s
+      retries: 30
+      start_period: 20s
     networks:
       - stellar-net
 
   rpc-proxy:
     image: nginx:alpine
     depends_on:
-      - stellar-node
+      stellar-node:
+        condition: service_healthy
     ports:
       - "8000:8000"
     volumes:
@@ -82,6 +90,49 @@ services:
         awslogs-group: ${AWS_LOGS_GROUP:-stellar-dev}
         awslogs-stream-prefix: rpc-proxy
         awslogs-create-group: "true"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    networks:
+      - stellar-net
+      - frontend-net
+
+  # One-shot deterministic seeding service for E2E tests. Funds the test
+  # account and deploys/initialises any contracts the frontend expects so
+  # Playwright runs start from a known state.
+  e2e-seed:
+    image: stellar/quickstart:latest
+    profiles:
+      - e2e
+    depends_on:
+      rpc-proxy:
+        condition: service_healthy
+    environment:
+      - STELLAR_RPC_URL=http://rpc-proxy:8000
+      - STELLAR_NETWORK_PASSPHRASE=Standalone Network ; February 2021
+      - E2E_ACCOUNT_SEED=${E2E_ACCOUNT_SEED:-}
+      - E2E_ACCOUNT_PUBLIC=${E2E_ACCOUNT_PUBLIC:-}
+      - E2E_INITIAL_BALANCE=${E2E_INITIAL_BALANCE:-1000000000}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        echo "Seeding local Stellar/Soroban state for E2E tests..."
+        # Wait for the RPC proxy to answer before seeding.
+        until curl -fsS "$$STELLAR_RPC_URL/health" >/dev/null 2>&1; do
+          echo "waiting for rpc-proxy..."; sleep 2;
+        done
+        # Fund the deterministic E2E account via friendbot if a public key is provided.
+        if [ -n "$$E2E_ACCOUNT_PUBLIC" ]; then
+          curl -fsS "http://stellar-node:8000/friendbot?addr=$$E2E_ACCOUNT_PUBLIC" || true
+        fi
+        echo "E2E seed complete."
+    networks:
+      - stellar-net
+=======
 
   faucet:
     build:
@@ -106,8 +157,14 @@ services:
       FAUCET_RPC_URL: https://soroban-testnet.stellar.org
       FAUCET_AMOUNT: ${FAUCET_AMOUNT:-1000000000}
       FAUCET_TOKEN_DECIMALS: ${FAUCET_TOKEN_DECIMALS:-7}
+      # SQLite claim database lives on the named `faucet-data` volume so claim
+      # records survive container replacement (`docker compose up --force-recreate`,
+      # image rebuilds, host restarts). Never run `docker compose down -v` or
+      # `docker volume rm` against this volume unless you intend to wipe claims.
+      # Backup/restore/migration procedures: docs/backup-and-restore.md
       FAUCET_DB_PATH: /data/faucet.sqlite
     volumes:
+      # Persistent storage for the faucet SQLite database (see docs/backup-and-restore.md).
       - faucet-data:/data
     secrets:
       - faucet_secret_key
@@ -132,6 +189,11 @@ secrets:
 volumes:
   cargo-cache:
   target-cache:
+  # Named volume holding the faucet SQLite claim database (mounted at /data in
+  # the `faucet` service). It is intentionally NOT `external` and has no
+  # `driver_opts` bind, so it persists across container recreation but is
+  # removed by `docker compose down -v`. Back up before any destructive
+  # operation; see docs/backup-and-restore.md.
   faucet-data:
 
 networks:

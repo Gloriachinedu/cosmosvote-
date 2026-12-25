@@ -58,6 +58,61 @@ You will be prompted to type `deploy mainnet` to confirm. Mainnet transactions a
 
 ---
 
+## WASM Integrity Verification
+
+Every WASM binary deployed to Soroban is integrity-checked before the
+deployment transaction is submitted. This protects against a supply-chain
+attack in which a malicious binary is substituted in the build pipeline.
+
+### How it works
+
+1. **Build time** — the build pipeline computes a SHA256 checksum for each
+   WASM binary and writes it to a `.sha256` file next to the binary.
+2. **Release assets** — the checksum files are published alongside the WASM
+   binaries in the release assets, so the expected hash is always available
+   for verification.
+3. **Deploy time** — `scripts/deploy.sh` and `scripts/deploy_mainnet.sh`
+   recompute the SHA256 of each binary and compare it against the expected
+   checksum. If any checksum does not match, the script aborts **before**
+   submitting the deployment transaction.
+
+### Computing checksums
+
+```bash
+# Compute the checksum for a binary
+sha256sum target/wasm32-unknown-unknown/release/cosmos_vote.wasm \
+  > target/wasm32-unknown-unknown/release/cosmos_vote.wasm.sha256
+
+# Or verify against an existing checksum file
+sha256sum -c target/wasm32-unknown-unknown/release/cosmos_vote.wasm.sha256
+```
+
+### Verifying before deployment
+
+The deploy scripts verify checksums automatically. To check manually:
+
+```bash
+# Compare the computed hash with the published release asset
+sha256sum target/wasm32-unknown-unknown/release/cosmos_vote.wasm
+cat target/wasm32-unknown-unknown/release/cosmos_vote.wasm.sha256
+```
+
+### Passing expected hashes to mainnet deployment
+
+For mainnet deployments, supply the expected checksums explicitly so the
+script can verify them before the irreversible transaction is submitted:
+
+```bash
+WASM_SHA256=<expected-sha256> bash scripts/deploy_mainnet.sh
+```
+
+If `WASM_SHA256` is set and does not match the computed checksum of the
+binary, `deploy_mainnet.sh` exits with a non-zero status and no transaction
+is submitted. Always obtain the expected hash from the signed release assets,
+never from an untrusted source.
+
+---
+
 ## CI Validation
 
 The [Deploy Script Validation](.github/workflows/deploy-validation.yml) workflow runs automatically on every PR that modifies a deploy script:

@@ -32,6 +32,11 @@ path = "../../tests/governance_treasury_cross_contract_tests.rs"
 name = "notification_integration_tests"
 path = "../../tests/notification_integration_tests.rs"
 
+# Issue #614: per-proposer proposal creation cooldown.
+[[test]]
+name = "proposal_cooldown_integration_tests"
+path = "../../tests/proposal_cooldown_integration_tests.rs"
+
 [dependencies]
 soroban-sdk = { version = "26.1.0" }
 

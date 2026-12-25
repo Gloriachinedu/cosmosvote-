@@ -35,6 +35,13 @@ jobs:
             --features testutils \
             -- --nocapture
 
+      - name: Run cast_vote vote weight overflow fuzz tests
+        run: |
+          cargo test fuzz_cast_vote_overflow \
+            --package cosmosvote-governance \
+            --features testutils \
+            -- --nocapture
+
       - name: Run create_proposal fuzz / property tests
         run: |
           cargo test fuzz_create_proposal \
@@ -50,3 +57,98 @@ jobs:
           path: |
             contracts/governance/.proptest-regressions/
           retention-days: 30
+
+  report-failure:
+    name: Report scheduled run outcome
+    needs: fuzz-cast-vote-create-proposal
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - name: Create or update ci-failure issue on failure
+        if: needs.fuzz-cast-vote-create-proposal.result == 'failure'
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        with:
+          script: |
+            const label = 'ci-failure';
+            const workflowName = 'Fuzz cast_vote and create_proposal (weekly)';
+            const title = `[ci-failure] ${workflowName}`;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              `Scheduled workflow **${workflowName}** failed.`,
+              '',
+              `- Workflow file: \`.github/workflows/fuzz-cast-vote.yml\``,
+              `- Run: ${runUrl}`,
+              `- Commit: ${context.sha}`,
+              `- Trigger: ${context.eventName}`,
+            ].join('\n');
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+              per_page: 100,
+            });
+            const existing = issues.find((i) => i.title === title);
+
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Still failing on a subsequent scheduled run: ${runUrl}`,
+              });
+            } else {
+              const { data: created } = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: [label],
+              });
+              const maintainer = process.env.MAINTAINER_LOGIN;
+              if (maintainer) {
+                await github.rest.issues.addAssignees({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: created.number,
+                  assignees: [maintainer],
+                });
+              }
+            }
+        env:
+          MAINTAINER_LOGIN: ${{ vars.CI_MAINTAINER || github.repository_owner }}
+
+      - name: Close ci-failure issue on success
+        if: needs.fuzz-cast-vote-create-proposal.result == 'success'
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        with:
+          script: |
+            const label = 'ci-failure';
+            const title = `[ci-failure] Fuzz cast_vote and create_proposal (weekly)`;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+              per_page: 100,
+            });
+            for (const issue of issues.filter((i) => i.title === title)) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `Workflow passed again, closing: ${runUrl}`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                state: 'closed',
+              });
+            }

@@ -600,3 +600,148 @@ proptest! {
         prop_assert_eq!(p.votes_abstain, abstain_weight, "abstain tally mismatch");
     }
 }
+
+// ---------------------------------------------------------------------------
+// cast_vote weight overflow fuzz tests (issue #503)
+// ---------------------------------------------------------------------------
+//
+// Vote weights are accumulated with `checked_add`. These tests drive large
+// weights approaching `i128::MAX` through `cast_vote` and assert that the
+// overflow guard fires with `ContractError::ArithmeticOverflow` instead of
+// panicking.
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(20))]
+
+    /// Fuzz: a single voter with a weight near `i128::MAX` must never panic.
+    /// Weights that fit in the tally are accepted; weights that would overflow
+    /// must return `ArithmeticOverflow`.
+    #[test]
+    fn fuzz_cast_vote_single_voter_max_weight(
+        weight in (i128::MAX - 1_000_000i128)..=i128::MAX,
+        vote_seed in 0u32..3u32,
+    ) {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let voter = Address::generate(&env);
+
+        let token_id = env.register(TokenContract, ());
+        let token = TokenContractClient::new(&env, &token_id);
+        token.initialize(
+            &admin,
+            &i128::MAX,
+            &String::from_str(&env, "CosmosVote"),
+            &String::from_str(&env, "VOTE"),
+            &7u32,
+        );
+        token.mint(&admin, &voter, &weight);
+
+        let gov_id = env.register(GovernanceContract, ());
+        let gov = GovernanceContractClient::new(&env, &gov_id);
+        gov.initialize(&admin, &token_id, &0i128, &0u64, &0u32, &false, &None);
+
+        let proposal_id = gov.create_proposal(
+            &admin,
+            &String::from_str(&env, "Overflow Test"),
+            &String::from_str(&env, "single voter max weight overflow fuzz"),
+            &1i128,
+            &604_800u64,
+            &None,
+            &None,
+        );
+
+        let vote = vote_from_seed(vote_seed);
+        let result = gov.try_cast_vote(&voter, &proposal_id, &vote);
+
+        // Must never panic; either the vote is recorded or the overflow guard
+        // fires with ArithmeticOverflow.
+        match result {
+            Ok(()) => {
+                let p = gov.get_proposal(&proposal_id);
+                let tally = match vote {
+                    Vote::Yes => p.votes_yes,
+                    Vote::No => p.votes_no,
+                    Vote::Abstain => p.votes_abstain,
+                };
+                prop_assert_eq!(tally, weight, "tally should equal single voter weight");
+            }
+            Err(Ok(ContractError::ArithmeticOverflow)) => {}
+            other => prop_assert!(
+                false,
+                "unexpected result for weight={weight}: {other:?}"
+            ),
+        }
+    }
+
+    /// Fuzz: many voters whose cumulative weight overflows `i128` must return
+    /// `ArithmeticOverflow` rather than panicking.
+    #[test]
+    fn fuzz_cast_vote_cumulative_weight_overflow(
+        voter_count in 2usize..=10usize,
+        weight in (i128::MAX / 2 + 1)..=i128::MAX,
+        vote_seed in 0u32..3u32,
+    ) {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+
+        let token_id = env.register(TokenContract, ());
+        let token = TokenContractClient::new(&env, &token_id);
+        token.initialize(
+            &admin,
+            &i128::MAX,
+            &String::from_str(&env, "CosmosVote"),
+            &String::from_str(&env, "VOTE"),
+            &7u32,
+        );
+
+        let mut voters: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
+        for _ in 0..voter_count {
+            let voter = Address::generate(&env);
+            token.mint(&admin, &voter, &weight);
+            voters.push_back(voter);
+        }
+
+        let gov_id = env.register(GovernanceContract, ());
+        let gov = GovernanceContractClient::new(&env, &gov_id);
+        gov.initialize(&admin, &token_id, &0i128, &0u64, &0u32, &false, &None);
+
+        let proposal_id = gov.create_proposal(
+            &admin,
+            &String::from_str(&env, "Overflow Test"),
+            &String::from_str(&env, "cumulative weight overflow fuzz"),
+            &1i128,
+            &604_800u64,
+            &None,
+            &None,
+        );
+
+        let vote = vote_from_seed(vote_seed);
+        let mut saw_overflow = false;
+
+        for (i, voter) in voters.iter().enumerate() {
+            let result = gov.try_cast_vote(&voter, &proposal_id, &vote);
+            match result {
+                Ok(()) => {}
+                Err(Ok(ContractError::ArithmeticOverflow)) => {
+                    saw_overflow = true;
+                    break;
+                }
+                other => prop_assert!(
+                    false,
+                    "unexpected result for voter {i} weight={weight}: {other:?}"
+                ),
+            }
+        }
+
+        // With weight > i128::MAX / 2 and at least 2 voters, the cumulative
+        // sum must overflow and the guard must have fired.
+        prop_assert!(
+            saw_overflow,
+            "expected ArithmeticOverflow for {voter_count} voters of weight {weight}"
+        );
+    }
+}

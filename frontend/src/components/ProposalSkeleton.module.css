@@ -4,10 +4,17 @@
 }
 
 .skeleton {
-  background: linear-gradient(90deg, var(--color-skeleton-base) 25%, var(--color-skeleton-shine) 50%, var(--color-skeleton-base) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite linear;
+  /* static placeholder; the shimmer is opt-in below */
+  background: var(--color-skeleton-base);
   border-radius: var(--radius-sm);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton {
+    background: linear-gradient(90deg, var(--color-skeleton-base) 25%, var(--color-skeleton-shine) 50%, var(--color-skeleton-base) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite linear;
+  }
 }
 
 .card {
