@@ -184,8 +184,8 @@ Alice undelegates and votes on the next proposal:
 ```
 
 See [docs/delegation.md](./docs/delegation.md) for the full delegation model,
-worked examples, edge cases, cycle detection behavior, and a delegated vs.
-non-delegated comparison table.
+worked examples, edge cases, cycle detection behavior, a delegated vs.
+non-delegated comparison table, and the [delegation FAQ](./docs/delegation.md#faq).
 
 ---
 

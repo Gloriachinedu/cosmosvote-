@@ -5,7 +5,22 @@
  *   - JSON output suitable for production log aggregators (Datadog, Loki, etc.)
  *   - Log level controlled by LOG_LEVEL env var (default: "info")
  *   - Every entry includes timestamp, service name, and optional traceId
- *   - Sensitive fields (webhookUrl, email, secret keys) are redacted
+ *   - Sensitive fields (webhookUrl, email, secret keys, mnemonics, private
+ *     keys) are redacted
+ *
+ * Redaction:
+ *   All paths listed in REDACTED_FIELDS are replaced with "[Redacted]" by
+ *   pino's redact option. This covers top-level and one-level-nested
+ *   variants of secret material, including:
+ *     - secretKey / *.secretKey
+ *     - mnemonic / *.mnemonic
+ *     - privateKey / *.privateKey
+ *     - FAUCET_SECRET_KEY / *.FAUCET_SECRET_KEY
+ *     - STELLAR_SECRET_KEY, FAUCET_ADMIN_SECRET_KEY, adminSecretKey,
+ *       secretKeyFile, faucetSecretKey, password, token, apiKey,
+ *       authorization, dsn, webhookUrl, email, emailAddress
+ *   Never log a Keypair object or spread env vars containing secrets into a
+ *   log call; rely on these redaction paths as a safety net.
  *
  * Usage:
  *   import { logger } from './logger';
@@ -21,17 +36,22 @@ import { getRequestId } from './requestContext';
  * Fields that must never appear in plain text in log output.
  * pino redactFields replaces the values with "[Redacted]".
  */
-const REDACTED_FIELDS = [
+export const REDACTED_FIELDS = [
   'webhookUrl',
   'email',
   'emailAddress',
   'secretKey',
+  'mnemonic',
+  'privateKey',
   'STELLAR_SECRET_KEY',
   'FAUCET_ADMIN_SECRET_KEY',
   'FAUCET_SECRET_KEY',
   'adminSecretKey',
   'secretKeyFile',
   'faucetSecretKey',
+  '*.secretKey',
+  '*.mnemonic',
+  '*.privateKey',
   '*.adminSecretKey',
   '*.FAUCET_ADMIN_SECRET_KEY',
   '*.FAUCET_SECRET_KEY',

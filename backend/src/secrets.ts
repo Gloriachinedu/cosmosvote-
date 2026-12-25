@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 /**
@@ -20,6 +21,29 @@ let deprecationWarned = false;
  */
 export function redactSecret(_value: string): string {
   return '[Redacted]';
+}
+
+/**
+ * Timing-safe comparison for secrets (tokens, webhook secrets, etc.).
+ *
+ * Both inputs are hashed with SHA-256 so that the comparison always operates
+ * on fixed-size buffers, avoiding length-based timing leaks from
+ * `crypto.timingSafeEqual` (which throws on unequal-length buffers).
+ *
+ * Returns false for non-string or empty inputs.
+ */
+export function timingSafeCompare(a: string, b: string): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') {
+    return false;
+  }
+  if (a.length === 0 || b.length === 0) {
+    return false;
+  }
+
+  const digestA = createHash('sha256').update(a, 'utf8').digest();
+  const digestB = createHash('sha256').update(b, 'utf8').digest();
+
+  return timingSafeEqual(digestA, digestB);
 }
 
 function readSecretFromFile(filePath: string): string {

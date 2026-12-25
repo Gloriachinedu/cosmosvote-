@@ -25,6 +25,8 @@ rustup target add wasm32-unknown-unknown
 make build
 ```
 
+> **Hit an error?** See the [Troubleshooting Guide](./troubleshooting.md) for fixes to common setup problems such as a missing `wasm32-unknown-unknown` target, Stellar CLI not found or version mismatch, Docker port conflicts, and RPC connection refused.
+
 ## Step 2 — Run Tests
 
 ```bash
@@ -32,6 +34,8 @@ make test
 ```
 
 All 60+ tests should pass.
+
+> **Heads-up for contract developers:** Soroban has platform-specific pitfalls (storage TTL expiry, instruction budgets, `no_std`, WASM size limits). See [Soroban Gotchas](./soroban-gotchas.md) before modifying contract code.
 
 ## Step 3 — Configure Environment
 
@@ -150,6 +154,8 @@ npm run dev
 
 ## Known Issues & Workarounds
 
+For a fuller list of common local development errors and their solutions, see the [Troubleshooting Guide](./troubleshooting.md).
+
 | Symptom | Cause | Workaround |
 |---------|-------|------------|
 | `error: package requires rustc 1.75 or newer` but `rustc --version` shows an older version | Homebrew Rust shadowing rustup | `brew uninstall rust`, `source "$HOME/.cargo/env"`, confirm `which rustc` points to `~/.cargo/bin/rustc` |
@@ -173,9 +179,11 @@ Each platform must be verified by a developer before this guide is considered cu
 
 ## Related Documentation
 
+- [Troubleshooting Guide](./troubleshooting.md)
 - [Docker Compose setup](./docker-compose.md)
 - [Local deployment](./local-deployment.md)
 - [Local node testing](./local-node-testing.md)
+- [Soroban Gotchas](./soroban-gotchas.md)
 
 ## Next Steps
 
@@ -183,6 +191,7 @@ Each platform must be verified by a developer before this guide is considered cu
 - Review the [Storage Model](./storage.md)
 - Check the [Error Reference](./errors.md)
 - Browse [Architecture Decision Records](./adr/)
+- **Before writing contract code**, read the [Soroban Gotchas](./soroban-gotchas.md) guide — it covers storage TTL expiry, instruction budgets, `no_std` constraints, and WASM size limits.
 
 ## Promotion Workflow: local → testnet → mainnet
 
