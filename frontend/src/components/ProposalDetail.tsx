@@ -61,7 +61,6 @@ async function copyToClipboard(text: string): Promise<boolean> {
     return false;
   }
 }
-=======
 
 interface Props {
   proposal: Proposal;

@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
-import type { Proposal, ProposalState, VoteRecord } from './types';
+import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import type { Proposal, VoteRecord } from './types';
 import { fetchAllProposals, fetchTokenDecimals, checkRpcReachability } from './api';
 import { ProposalCard } from './components/ProposalCard';
 import { ProposalSkeleton } from './components/ProposalSkeleton';
@@ -8,7 +9,14 @@ import { UserDashboard } from './components/UserDashboard';
 import { DashboardSkeleton } from './components/DashboardSkeleton';
 import { TreasurySkeleton } from './components/TreasurySkeleton';
 import { Pagination } from './components/Pagination';
+import {
+  ProposalStatusTabs,
+  statusFromQuery,
+  statusToQuery,
+  type StatusFilter,
+} from './components/ProposalStatusTabs';
 import { ConnectWalletModal } from './components/ConnectWalletModal';
+import { CookieConsent } from './components/CookieConsent';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AriaLive } from './components/AriaLive';
 import { ACTIVE_NETWORK } from './config';
@@ -18,6 +26,8 @@ import { useMeta } from './useMeta';
 import { useWallet } from './WalletContext';
 import { useProposalStore } from './store/proposalStore';
 import { useI18n } from './I18nContext';
+import { useDebounce } from './hooks/useDebounce';
+import { usePWAInstall } from './usePWAInstall';
 import './responsive.css';
 
 // Lazy-loaded heavy tab components (Issue #396) — split into separate chunks so
@@ -25,7 +35,6 @@ import './responsive.css';
 const GovernanceAnalytics = lazy(() => import('./components/GovernanceAnalytics'));
 const DelegationPanel = lazy(() => import('./components/DelegationPanel'));
 
-const ALL_STATES: ProposalState[] = ['Active', 'Passed', 'Rejected', 'Executed', 'Cancelled'];
 const PAGE_SIZE = 10;
 
 // Admin address — in production this would come from the contract or environment config
@@ -57,7 +66,10 @@ export default function App() {
   );
 
   const { theme, setTheme } = useTheme();
-  const [proposals, setProposals] = useState<Proposal[]>([]);
+  // The proposal list is the single source of truth in proposalStore; the
+  // status filter tabs (issue #541) filter this exact collection by state.
+  const proposals = useProposalStore(s => s.proposals);
+  const setProposals = useProposalStore(s => s.setProposals);
   const [decimals, setDecimals] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
@@ -68,31 +80,31 @@ export default function App() {
   // Initialise from query string so deep links and browser back/forward work.
   const params = new URLSearchParams(window.location.search);
   const [search, setSearch] = useState(params.get('q') ?? '');
-  const [stateFilter, setStateFilter] = useState<ProposalState | 'All'>(
-    (params.get('state') as ProposalState | 'All') ?? 'All'
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    statusFromQuery(params.get('status'))
   );
   const [page, setPage] = useState(Number(params.get('page') ?? 1) || 1);
 
   // Debounced search — 300 ms delay (Issue #17)
   const debouncedSearch = useDebounce(search, 300);
 
-  // Sync search + stateFilter + page to URL without triggering a navigation (Issue #17 + #377)
+  // Sync search + status tab + page to URL without navigation (Issue #17 + #377 + #541)
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     if (debouncedSearch) sp.set('q', debouncedSearch); else sp.delete('q');
-    if (stateFilter !== 'All') sp.set('state', stateFilter); else sp.delete('state');
+    if (statusFilter !== 'All') sp.set('status', statusToQuery(statusFilter)); else sp.delete('status');
     if (page > 1) sp.set('page', String(page)); else sp.delete('page');
     const newSearch = sp.toString();
     const newUrl = newSearch ? `?${newSearch}` : window.location.pathname;
     window.history.replaceState(null, '', newUrl);
-  }, [debouncedSearch, stateFilter, page]);
+  }, [debouncedSearch, statusFilter, page]);
 
   // Restore state from URL on popstate (browser back/forward) (Issue #17 + #377)
   useEffect(() => {
     const onPop = () => {
       const sp = new URLSearchParams(window.location.search);
       setSearch(sp.get('q') ?? '');
-      setStateFilter((sp.get('state') as ProposalState | 'All') ?? 'All');
+      setStatusFilter(statusFromQuery(sp.get('status')));
       setPage(Number(sp.get('page') ?? 1) || 1);
       // Deep-link: browser back closes the modal / restores the list
       setProposalIdParam(parseProposalIdFromUrl());
@@ -198,18 +210,18 @@ export default function App() {
   // do not recompute this.
   const filtered = useMemo(() => {
     return proposals.filter(p => {
-      const matchState = stateFilter === 'All' || p.state === stateFilter;
+      const matchStatus = statusFilter === 'All' || p.state === statusFilter;
       const q = debouncedSearch.toLowerCase();
       const matchSearch = !q || p.title.toLowerCase().includes(q) || p.description.toLowerCase().includes(q);
-      return matchState && matchSearch;
+      return matchStatus && matchSearch;
     });
-  }, [proposals, debouncedSearch, stateFilter]);
+  }, [proposals, debouncedSearch, statusFilter]);
 
   // Reset to page 1 whenever search or filter changes so the user always
   // starts at the beginning of the new result set.
   useEffect(() => {
     setPage(1);
-  }, [search, stateFilter]);
+  }, [search, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
 
@@ -224,7 +236,11 @@ export default function App() {
 
   // ── Virtualised proposal list (Issue #408) ──────────────────────────────
   const listRef = useRef<HTMLDivElement>(null);
-  const { restoreProposalScrollOffset, setProposalScrollOffset } = useProposalStore();
+  // Scroll offset is kept locally so it survives opening/closing a detail view.
+  const restoreProposalScrollOffset = useCallback(() => scrollPositionRef.current, []);
+  const setProposalScrollOffset = useCallback((offset: number) => {
+    scrollPositionRef.current = offset;
+  }, []);
 
   const virtualizer = useVirtualizer({
     count: pagedProposals.length,
@@ -476,16 +492,14 @@ export default function App() {
               style={{ flex: 1, minWidth: 200, padding: '0.5rem 0.75rem', border: '1px solid var(--input-border)', borderRadius: 6, fontSize: '0.875rem', background: 'var(--bg-input)', color: 'var(--text-primary)' }}
               aria-label={t('app.search.ariaLabel')}
             />
-            <select
-              value={stateFilter}
-              onChange={e => setStateFilter(e.target.value as ProposalState | 'All')}
-              style={{ padding: '0.5rem 0.75rem', border: '1px solid var(--input-border)', borderRadius: 6, fontSize: '0.875rem', background: 'var(--bg-input)', color: 'var(--text-primary)' }}
-              aria-label={t('app.filter.ariaLabel')}
-            >
-              <option value="All">{t('app.filter.allStates')}</option>
-              {ALL_STATES.map(s => <option key={s} value={s}>{t(`proposal.state.${s}`)}</option>)}
-            </select>
           </div>
+
+          {/* Status filter tabs (issue #541) — above the proposal list */}
+          <ProposalStatusTabs
+            proposals={proposals}
+            active={statusFilter}
+            onChange={setStatusFilter}
+          />
 
           {rpcWarning && (
             <div style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', borderRadius: 8, padding: '1rem', marginBottom: '1rem' }}>
@@ -510,34 +524,32 @@ export default function App() {
 
           {error && <p style={{ textAlign: 'center', color: '#dc2626', marginBottom: '1rem' }}>{t('app.error.prefix')} {error}</p>}
 
-          <div style={{ display: 'grid', gap: '1rem' }}>
-            {loading && (
-              <>
-                {progress && (
-                  <p style={{ textAlign: 'center', color: '#64748b', fontSize: '0.875rem' }}>
-                    {t('app.loading.proposals', { loaded: progress.loaded, total: progress.total })}
-                  </p>
-                )}
-                <ProposalSkeleton />
-                <ProposalSkeleton />
-                <ProposalSkeleton />
-              </>
-            )}
-            {!loading && !error && filtered.length === 0 && (
-              <p style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{t('app.empty.noProposals')}</p>
-            )}
-            {!loading && pagedProposals.map(p => (
-              <ProposalCard
-                key={String(p.id)}
-                proposal={p}
-                decimals={decimals}
-                onClick={(e) => {
-                  triggerRef.current = e?.currentTarget as HTMLElement ?? null;
-                  // Preserve scroll position so it can be restored when detail closes
-                  scrollPositionRef.current = window.scrollY;
-                  openProposal(p);
-                }}
-              >
+          {loading && (
+            <div style={{ display: 'grid', gap: '1rem' }}>
+              {progress && (
+                <p style={{ textAlign: 'center', color: '#64748b', fontSize: '0.875rem' }}>
+                  {t('app.loading.proposals', { loaded: progress.loaded, total: progress.total })}
+                </p>
+              )}
+              <ProposalSkeleton />
+              <ProposalSkeleton />
+              <ProposalSkeleton />
+            </div>
+          )}
+          {!loading && !error && filtered.length === 0 && (
+            <p style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{t('app.empty.noProposals')}</p>
+          )}
+          {!loading && pagedProposals.length > 0 && (
+            <div
+              ref={listRef}
+              onScroll={handleListScroll}
+              onKeyDown={handleListKeyDown}
+              role="list"
+              aria-label="Proposals"
+              tabIndex={-1}
+              style={{ height: '70vh', overflowY: 'auto', position: 'relative' }}
+            >
+              <div style={{ height: virtualizer.getTotalSize(), width: '100%', position: 'relative' }}>
                 {virtualizer.getVirtualItems().map(virtualRow => {
                   const p = pagedProposals[virtualRow.index];
                   return (
@@ -561,10 +573,9 @@ export default function App() {
                         data-virtual-index={virtualRow.index}
                         onClick={(e) => {
                           triggerRef.current = e?.currentTarget as HTMLElement ?? null;
-                          // Preserve scroll position so it can be restored when detail closes
                           scrollPositionRef.current = listRef.current?.scrollTop ?? 0;
                           setProposalScrollOffset(scrollPositionRef.current);
-                          setSelected(p);
+                          openProposal(p);
                         }}
                       />
                     </div>
@@ -598,6 +609,8 @@ export default function App() {
               }
             />
             </ErrorBoundary>
+          )}
+            </>
           )}
         </main>
       </ErrorBoundary>
