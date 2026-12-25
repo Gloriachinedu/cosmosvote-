@@ -231,28 +231,116 @@ export async function checkRpcReachability(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Offline / service-worker cache support
+// ---------------------------------------------------------------------------
+
+/**
+ * Canonical, cacheable URL for a proposal read request. The service worker
+ * matches this exact path pattern so cached proposals can be served while
+ * offline. Keep this in sync with the SW route in `public/sw.js`.
+ */
+export function proposalCacheUrl(id: number): string {
+  return `/api/proposals/${id}`;
+}
+
+/** Dispatched when a proposal was served from the offline cache. */
+export const PROPOSAL_CACHE_EVENT = 'proposal-cache-hit';
+
+function notifyCacheHit(id: number): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(PROPOSAL_CACHE_EVENT, { detail: { id } }));
+}
+
+/**
+ * Reads a proposal from the service-worker cache (if available). Returns
+ * `null` when the cache is unavailable or the entry is missing.
+ */
+async function readCachedProposal(id: number): Promise<Proposal | null> {
+  if (typeof caches === 'undefined') return null;
+  try {
+    const cache = await caches.open('proposals-v1');
+    const response = await cache.match(proposalCacheUrl(id));
+    if (!response) return null;
+    return (await response.json()) as Proposal;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stores a proposal in the service-worker cache so it remains readable while
+ * offline. Failures are non-fatal.
+ */
+async function writeCachedProposal(id: number, proposal: Proposal): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open('proposals-v1');
+    await cache.put(
+      proposalCacheUrl(id),
+      new Response(JSON.stringify(proposal), {
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+  } catch {
+    // Cache quota or unsupported environment — ignore.
+  }
+}
+
 export async function fetchProposalCount(): Promise<number> {
   const count = await simulateCall(config.governanceContractId, 'proposal_count');
   return Number(count);
 }
 
 export async function fetchProposal(id: number): Promise<Proposal> {
-  const raw = await simulateCall(
-    config.governanceContractId,
-    'get_proposal',
-    nativeToScVal(BigInt(id), { type: 'u64' })
-  );
-  return raw as Proposal;
+  try {
+    const raw = await simulateCall(
+      config.governanceContractId,
+      'get_proposal',
+      nativeToScVal(BigInt(id), { type: 'u64' })
+    );
+    const proposal = raw as Proposal;
+    // Refresh the offline cache on every successful online read.
+    void writeCachedProposal(id, proposal);
+    return proposal;
+  } catch (err) {
+    // Network unavailable — fall back to a previously cached copy.
+    const cached = await readCachedProposal(id);
+    if (cached) {
+      notifyCacheHit(id);
+      return cached;
+    }
+    throw err;
+  }
 }
 
 export async function fetchAllProposals(
   onProgress?: (loaded: number, total: number) => void
 ): Promise<Proposal[]> {
-  const count = await fetchProposalCount();
+  let count: number;
+  try {
+    count = await fetchProposalCount();
+  } catch (err) {
+    // Offline: derive the proposal list from whatever is cached.
+    if (typeof caches === 'undefined') throw err;
+    const cache = await caches.open('proposals-v1');
+    const keys = await cache.keys();
+    const ids = keys
+      .map(k => {
+        const match = new URL(k.url).pathname.match(/^\/api\/proposals\/(\d+)$/);
+        return match ? Number(match[1]) : null;
+      })
+      .filter((id): id is number => id !== null)
+      .sort((a, b) => a - b);
+    if (ids.length === 0) throw err;
+    const cached = await Promise.all(ids.map(id => readCachedProposal(id)));
+    return cached.filter((p): p is Proposal => p !== null);
+  }
+
   const results = await Promise.allSettled(
     Array.from({ length: count }, (_, i) => fetchProposal(i))
   );
-  return results
+  const proposals = results
     .filter((r): r is PromiseFulfilledResult<Proposal> => {
       if (r.status === 'rejected') {
         console.error('[fetchAllProposals] failed to fetch proposal:', r.reason);
@@ -261,6 +349,8 @@ export async function fetchAllProposals(
       return true;
     })
     .map(r => r.value);
+  onProgress?.(proposals.length, count);
+  return proposals;
 }
 
 /**

@@ -67,7 +67,7 @@ export function DelegationPanel({ walletAddress }: Props) {
       }}
     >
       <h2 style={{ margin: '0 0 1rem', fontSize: '1rem', color: '#1e293b' }}>
-        🗳️ Vote Delegation
+        <span aria-hidden="true">🗳️</span> Vote Delegation
       </h2>
 
       {loading ? (
@@ -98,7 +98,7 @@ export function DelegationPanel({ walletAddress }: Props) {
                   style={{ marginLeft: '0.5rem', cursor: 'help', color: '#64748b' }}
                   aria-label={`Full address: ${currentDelegate}`}
                 >
-                  ℹ️
+                  <span aria-hidden="true">ℹ️</span>
                 </span>
               </>
             ) : (
@@ -109,12 +109,12 @@ export function DelegationPanel({ walletAddress }: Props) {
           {/* Success / error messages */}
           {success && (
             <p role="status" style={{ color: '#16a34a', fontSize: '0.8rem', marginBottom: '0.75rem' }}>
-              ✅ {success}
+              <span aria-hidden="true">✅</span> {success}
             </p>
           )}
           {error && (
             <p role="alert" style={{ color: '#dc2626', fontSize: '0.8rem', marginBottom: '0.75rem' }}>
-              ⚠️ {error}
+              <span aria-hidden="true">⚠️</span> {error}
             </p>
           )}
 

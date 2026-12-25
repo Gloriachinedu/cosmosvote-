@@ -102,6 +102,8 @@ export function FaucetPage() {
 
   const isTestnet = ACTIVE_NETWORK === 'testnet';
   const tokenUrl = `https://stellar.expert/explorer/testnet/contract/${config.tokenContractId}`;
+  // Audit: this component renders no <img> elements (brand mark is text, no icons or
+  // illustrations are used), so there are no image alt attributes to set here.
 
   return (
     <div className={styles.page}>

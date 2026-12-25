@@ -98,7 +98,7 @@ function CountdownTimer({ endTime }: { endTime: bigint }) {
       aria-label={t('proposal.timeRemaining', { time: countdown })}
       title={t('proposal.votingEnds', { date: formatDate(endTime) })}
     >
-      ⏱ {countdown}
+      <span aria-hidden="true">⏱</span> {countdown}
     </span>
   );
 }
@@ -153,7 +153,7 @@ function CopyButton({
       title={copied ? 'Copied!' : title}
       className={className}
     >
-      {copied ? '✓' : '📋'}
+      <span aria-hidden="true">{copied ? '✓' : '📋'}</span>
     </button>
   );
 }
@@ -288,7 +288,7 @@ export function ProposalCard({ proposal: p, decimals, onClick }: Props) {
                 alignItems: 'center',
               }}
             >
-              🔗
+              <span aria-hidden="true">🔗</span>
             </button>
           </div>
         </div>

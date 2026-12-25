@@ -634,7 +634,9 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
           <div className="motion-fade-in" aria-live="polite">
             {/* Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-              <h2 style={{ margin: 0, fontSize: '1.25rem', color: '#15803d' }}>✅ Proposal created</h2>
+              <h2 style={{ margin: 0, fontSize: '1.25rem', color: '#15803d' }}>
+                <span aria-hidden="true">✅</span> Proposal created
+              </h2>
               <button
                 onClick={onCancel}
                 aria-label="Close"

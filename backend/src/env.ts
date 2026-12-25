@@ -110,6 +110,16 @@ const envSchema = z.object({
   // NOTE: secret env vars (e.g. FAUCET_SECRET_KEY) are covered by pino
   // redaction in logger.ts; never echo their values in validation errors.
   FAUCET_SECRET_KEY: z.string().optional(),
+
+  // Amount of tokens dispensed per faucet claim (positive integer, in base units).
+  FAUCET_CLAIM_AMOUNT: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === '' ? 100 : Number(v)))
+    .refine(
+      (n) => Number.isInteger(n) && n > 0,
+      'FAUCET_CLAIM_AMOUNT must be a positive integer',
+    ),
 }).superRefine((env, ctx) => {
   // Messages below reference variable names only — never secret values.
   if (env.FAUCET_ENABLED !== 'true') return;

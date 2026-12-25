@@ -67,7 +67,7 @@ export function ConnectWalletModal() {
                 cursor: loading ? 'not-allowed' : 'pointer', fontSize: '1rem', fontWeight: 500,
               }}
             >
-              {loading === wallet ? '⏳' : WALLET_INFO[wallet].icon} {wallet}
+              <span aria-hidden="true">{loading === wallet ? '⏳' : WALLET_INFO[wallet].icon}</span> {wallet}
             </button>
           ))}
         </div>

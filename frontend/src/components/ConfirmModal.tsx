@@ -42,6 +42,8 @@ export function ConfirmModal({
     }
   };
 
+  // Audit: this component renders no <img> elements (no icons, logos, or
+  // illustrations), so there are no image alt attributes to set here.
   return (
     <div style={overlay} onClick={onCancel}>
       <div

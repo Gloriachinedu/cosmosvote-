@@ -5,6 +5,9 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
 
 jobs:
   dependency-review:
@@ -63,3 +66,94 @@ jobs:
             frontend/license-report.json
             backend/license-report.json
           if-no-files-found: warn
+
+  report-failure:
+    name: Report scheduled run outcome
+    needs: [dependency-review, license-check, node-license-check]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - name: Create or update ci-failure issue
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const workflow = 'Dependency Scan';
+            const label = 'ci-failure';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const failed = Object.entries(context.payload && {} ? {} : {})
+            const results = ${{ toJSON(needs) }};
+            const failedJobs = Object.entries(results)
+              .filter(([, v]) => v.result === 'failure' || v.result === 'cancelled')
+              .map(([k, v]) => `- ${k}: ${v.result}`)
+              .join('\n');
+            const title = `[ci-failure] ${workflow} scheduled run failed`;
+            const body = [
+              `The scheduled workflow **${workflow}** failed.`,
+              '',
+              'Failed jobs:',
+              failedJobs || '- (unknown)',
+              '',
+              `Run: ${runUrl}`,
+              '',
+              '_This issue is managed automatically and will be closed when the workflow passes again._',
+            ].join('\n');
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+              per_page: 100,
+            });
+            const existing = issues.find((i) => i.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Another scheduled failure occurred.\n\n${body}`,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: [label],
+                assignees: [context.repo.owner],
+              });
+            }
+
+      - name: Close ci-failure issue on success
+        if: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const workflow = 'Dependency Scan';
+            const label = 'ci-failure';
+            const title = `[ci-failure] ${workflow} scheduled run failed`;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+              per_page: 100,
+            });
+            for (const issue of issues.filter((i) => i.title === title)) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `Scheduled workflow **${workflow}** passed again: ${runUrl}`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                state: 'closed',
+              });
+            }

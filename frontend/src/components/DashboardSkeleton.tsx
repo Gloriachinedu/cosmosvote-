@@ -7,6 +7,8 @@ import dashStyles from './DashboardSkeleton.module.css';
  * Rendered while wallet / token data is being fetched.
  * Accessibility: aria-busy="true" and aria-label inform screen readers that
  * content is loading. aria-hidden skeleton shapes are decorative only.
+ * No <img> elements are used here; all skeleton shapes are decorative divs
+ * marked aria-hidden="true", so no alt text is required.
  */
 export function DashboardSkeleton() {
   return (

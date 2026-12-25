@@ -370,7 +370,9 @@ export default function App() {
       {/* Header */}
       <header style={{ background: 'var(--bg-header)', color: 'var(--text-header)', padding: '1rem 2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.5rem' }}>🌌 {t('app.title')}</h1>
+          <h1 style={{ margin: 0, fontSize: '1.5rem' }}>
+            <span aria-hidden="true">🌌</span> {t('app.title')}
+          </h1>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-header-sub)' }}>{t('app.subtitle', { network: ACTIVE_NETWORK })}</span>
         </div>
         {ACTIVE_NETWORK === 'testnet' && (
@@ -380,7 +382,7 @@ export default function App() {
           {/* PWA install banner — shown on supported browsers (Issue #24) */}
           {canInstall && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(74,144,226,0.15)', border: '1px solid #4A90E2', borderRadius: 6, padding: '0.25rem 0.6rem' }}>
-              <span style={{ fontSize: '0.8rem' }}>📲</span>
+              <span style={{ fontSize: '0.8rem' }} aria-hidden="true">📲</span>
               <button onClick={install} style={{ background: '#4A90E2', color: '#fff', border: 'none', borderRadius: 4, padding: '0.3rem 0.7rem', cursor: 'pointer', fontSize: '0.75rem' }}>{t('app.install')}</button>
               <button onClick={dismiss} aria-label={t('app.dismissInstallPrompt')} style={{ background: 'none', border: 'none', color: 'var(--text-header-sub)', cursor: 'pointer', fontSize: '0.85rem', padding: '0 0.2rem' }}>✕</button>
             </div>
@@ -403,7 +405,7 @@ export default function App() {
             onFocus={e => { (e.currentTarget as HTMLButtonElement).style.outline = '2px solid #60a5fa'; (e.currentTarget as HTMLButtonElement).style.outlineOffset = '2px'; }}
             onBlur={e => { (e.currentTarget as HTMLButtonElement).style.outline = 'none'; }}
           >
-            {theme === 'dark' ? '☀️' : '🌙'}
+            <span aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
             <span style={{ marginLeft: '0.3rem', fontSize: '0.75rem' }}>
               {theme === 'dark' ? t('app.theme.light') : t('app.theme.dark')}
             </span>

@@ -15,10 +15,10 @@ function truncateHash(hash: string): string {
   return hash.length > 12 ? `${hash.slice(0, 6)}…${hash.slice(-4)}` : hash;
 }
 
-const COLORS: Record<ToastType, { bg: string; border: string; icon: string }> = {
-  pending: { bg: '#fffbeb', border: '#fbbf24', icon: '⏳' },
-  success: { bg: '#f0fdf4', border: '#22c55e', icon: '✅' },
-  error:   { bg: '#fef2f2', border: '#ef4444', icon: '❌' },
+const COLORS: Record<ToastType, { bg: string; border: string; icon: string; iconAlt: string }> = {
+  pending: { bg: '#fffbeb', border: '#fbbf24', icon: '⏳', iconAlt: '' },
+  success: { bg: '#f0fdf4', border: '#22c55e', icon: '✅', iconAlt: '' },
+  error:   { bg: '#fef2f2', border: '#ef4444', icon: '❌', iconAlt: '' },
 };
 
 const AUTO_DISMISS_MS: Record<ToastType, number> = {
@@ -88,7 +88,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
       }}
     >
       {toasts.map(t => {
-        const { bg, border, icon } = COLORS[t.type];
+        const { bg, border, icon, iconAlt } = COLORS[t.type];
         return (
           <div
             key={t.id}
@@ -106,7 +106,9 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
               color: '#1e293b',
             }}
           >
-            <span aria-hidden="true">{icon}</span>
+            <span aria-hidden="true" role="img" aria-label={iconAlt || undefined}>
+              {icon}
+            </span>
             <span style={{ flex: 1 }}>
               {t.message}
               {t.txHash && (
