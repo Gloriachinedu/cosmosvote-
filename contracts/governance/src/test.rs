@@ -2870,3 +2870,28 @@ fn test_upgrade_preserves_multiple_proposals_state() {
     assert!(gov.has_voted(&id1, &voter));
     assert!(gov.has_voted(&id2, &voter2));
 }
+
+// ---------------------------------------------------------------------------
+// ping health check (#623)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_ping_reflects_pause_state() {
+    let env = Env::default();
+    let (gov, _, admin, _, _) = setup_with_threshold(&env, 0u32);
+
+    assert!(gov.ping());
+    gov.pause(&admin);
+    assert!(!gov.ping());
+    gov.unpause(&admin);
+    assert!(gov.ping());
+}
+
+#[test]
+fn test_ping_uninitialized_returns_not_initialized() {
+    let env = Env::default();
+    let gov_id = env.register(GovernanceContract, ());
+    let gov = GovernanceContractClient::new(&env, &gov_id);
+
+    assert_eq!(gov.try_ping(), Err(Ok(ContractError::NotInitialized.into())));
+}

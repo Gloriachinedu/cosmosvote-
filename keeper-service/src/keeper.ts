@@ -9,6 +9,7 @@ import {
   TransactionBuilder,
   Operation,
   BASE_FEE,
+  scValToNative,
 } from '@stellar/stellar-sdk';
 import { KeeperConfig, Proposal, FinalizationResult, FinalizationReport } from './types';
 import { AlertService } from './alerts';
@@ -50,6 +51,11 @@ export class KeeperService {
     console.log(`[${timestamp.toISOString()}] Checking for expired proposals...`);
 
     try {
+      if (!(await this.pingContract())) {
+        console.warn('Governance contract is paused; skipping this poll');
+        return;
+      }
+
       const expiredProposals = await this.getExpiredProposals();
       console.log(`Found ${expiredProposals.length} expired proposal(s)`);
 
@@ -87,6 +93,30 @@ export class KeeperService {
     } catch (error) {
       console.error('Error in polling loop:', error);
     }
+  }
+
+  /**
+   * Liveness check: true if the contract is accepting calls, false if paused.
+   * Throws if the contract is uninitialized or unreachable.
+   */
+  private async pingContract(): Promise<boolean> {
+    const account = await this.server.getAccount(this.sourceKeypair.publicKey());
+    const transaction = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: this.getNetworkPassphrase(),
+    })
+      .addOperation(this.contract.call('ping'))
+      .setTimeout(30)
+      .build();
+
+    const simulated = await this.server.simulateTransaction(transaction);
+    if (SorobanRpc.Api.isSimulationError(simulated)) {
+      throw new Error(`Governance contract health check failed: ${simulated.error}`);
+    }
+    if (!simulated.result) {
+      throw new Error('Governance contract health check returned no result');
+    }
+    return scValToNative(simulated.result.retval) === true;
   }
 
   /**
