@@ -434,6 +434,14 @@ export async function fetchTokenDecimals(): Promise<number> {
   return Number(result);
 }
 
+export async function fetchTokenTotalSupply(): Promise<bigint> {
+  const result = await simulateCall(
+    config.tokenContractId,
+    'total_supply'
+  );
+  return BigInt(String(result));
+}
+
 export async function fetchDelegation(owner: string): Promise<string | null> {
   try {
     const result = await simulateCall(

@@ -12,6 +12,7 @@ import { config, ACTIVE_NETWORK } from '../config';
 import { sanitizeWalletMessage } from '../utils/sanitizeWalletMessage';
 import { useI18n } from '../i18n/I18nContext';
 import { useWalletStore } from '../store/walletStore';
+import { fetchTokenTotalSupply } from '../api';
 
 interface Props {
   walletAddress: string;
@@ -335,6 +336,26 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
     };
   }, [walletAddress]);
 
+  // Fetch the token total supply once on mount so the quorum tooltip can show
+  // a meaningful reference value. Failures are non-fatal — the tooltip simply
+  // omits the supply-specific guidance.
+  useEffect(() => {
+    let cancelled = false;
+    fetchTokenTotalSupply()
+      .then(supply => {
+        if (cancelled) return;
+        if (supply !== null && supply !== undefined && String(supply).trim() !== '') {
+          setTotalSupply(String(supply));
+        }
+      })
+      .catch(() => {
+        // Ignore — tooltip falls back to generic guidance
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Clear the previous wallet's draft whenever the wallet changes or disconnects.
   useEffect(() => {
     const unsubscribe = useWalletStore.subscribe((state, prevState) => {
@@ -371,6 +392,20 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
   const errors = fieldError(form, t);
   const hasErrors = Object.keys(errors).length > 0;
+
+  const formattedTotalSupply = (() => {
+    if (totalSupply === null) return null;
+    const numeric = Number(totalSupply);
+    if (!isFinite(numeric)) return totalSupply;
+    return numeric.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  })();
+
+  const suggestedQuorum = (() => {
+    if (totalSupply === null) return null;
+    const numeric = Number(totalSupply);
+    if (!isFinite(numeric) || numeric <= 0) return null;
+    return Math.round(numeric * 0.1).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  })();
 
   function handleChange(field: keyof FormState, value: string) {
     setForm(prev => {
@@ -910,9 +945,73 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
             {/* Quorum */}
             <div>
-              <label htmlFor="cp-quorum" style={labelStyle}>
-                {t('createProposal.fields.quorum')} <span style={{ color: '#dc2626' }}>*</span>
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.35rem' }}>
+                <label htmlFor="cp-quorum" style={{ ...labelStyle, marginBottom: 0 }}>
+                  {t('createProposal.fields.quorum')} <span style={{ color: '#dc2626' }}>*</span>
+                </label>
+                <span style={{ position: 'relative', display: 'inline-flex' }}>
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    aria-label="Quorum help"
+                    aria-describedby="cp-quorum-tooltip"
+                    aria-expanded={quorumTooltipOpen}
+                    onMouseEnter={() => setQuorumTooltipOpen(true)}
+                    onMouseLeave={() => setQuorumTooltipOpen(false)}
+                    onFocus={() => setQuorumTooltipOpen(true)}
+                    onBlur={() => setQuorumTooltipOpen(false)}
+                    onKeyDown={e => {
+                      if (e.key === 'Escape') setQuorumTooltipOpen(false);
+                    }}
+                    style={{
+                      background: 'none',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '50%',
+                      width: 18,
+                      height: 18,
+                      lineHeight: '16px',
+                      fontSize: '0.7rem',
+                      color: '#64748b',
+                      cursor: 'help',
+                      padding: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    i
+                  </button>
+                  {quorumTooltipOpen && (
+                    <span
+                      id="cp-quorum-tooltip"
+                      role="tooltip"
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        marginTop: '0.35rem',
+                        zIndex: 10,
+                        width: 280,
+                        padding: '0.6rem 0.75rem',
+                        background: '#1e293b',
+                        color: '#f8fafc',
+                        borderRadius: 6,
+                        fontSize: '0.75rem',
+                        lineHeight: 1.5,
+                        boxShadow: '0 6px 20px rgba(0,0,0,0.25)',
+                      }}
+                    >
+                      Quorum is the minimum number of votes a proposal needs to be valid.
+                      {formattedTotalSupply !== null && (
+                        <> Current total supply: <strong>{formattedTotalSupply}</strong>.</>
+                      )}
+                      {suggestedQuorum !== null && (
+                        <> A common starting point is 10% of supply (about <strong>{suggestedQuorum}</strong>).</>
+                      )}
+                    </span>
+                  )}
+                </span>
+              </div>
               <input
                 id="cp-quorum"
                 type="number"

@@ -412,8 +412,31 @@ function ParticipationLeaderboard({
 
 export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }: Props) {
   const [lastRefreshed, setLastRefreshed] = useState<Date>(() => new Date());
+  const [retryCount, setRetryCount] = useState(0);
+  const [error, setError] = useState<Error | null>(null);
 
-  const data = useMemo(() => computeAnalytics(proposals, votedMap), [proposals, votedMap]);
+  const data = useMemo(() => {
+    try {
+      const result = computeAnalytics(proposals, votedMap);
+      setError(null);
+      return result;
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      errorTracking.captureException(error, {
+        context: 'GovernanceAnalytics.computeAnalytics',
+        proposalCount: proposals.length,
+      });
+      setError(error);
+      return null;
+    }
+    // retryCount is intentionally included so the Retry button re-triggers computation
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposals, votedMap, retryCount]);
+
+  const handleRetry = useCallback(() => {
+    setError(null);
+    setRetryCount(c => c + 1);
+  }, []);
 
   // Refresh when the tab regains focus
   const handleVisibilityChange = useCallback(() => {
@@ -553,6 +576,7 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
       </div>
 
       {/* Metric cards — 4 KPIs */}
+      {data && (
       <div
         style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}
         role="list"
@@ -586,8 +610,10 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
           color="var(--text-primary, #1e293b)"
         />
       </div>
+      )}
 
       {/* Charts */}
+      {data && (
       <div
         style={{
           display: 'grid',
@@ -616,6 +642,7 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
           <PassRateBar passCount={data.passCount} rejectCount={data.rejectCount} />
         </div>
       </div>
+      )}
 
       {/* Participation leaderboard */}
       <div

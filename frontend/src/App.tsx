@@ -39,6 +39,17 @@ const TimelineView = lazy(() => import('./components/TimelineView'));
 
 const PAGE_SIZE = 10;
 
+// Proposal list sort options (Issue #592)
+type SortOption = 'newest' | 'oldest' | 'votes' | 'quorum';
+const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'votes', 'quorum'];
+const DEFAULT_SORT: SortOption = 'newest';
+
+function parseSortFromUrl(): SortOption {
+  const sp = new URLSearchParams(window.location.search);
+  const raw = sp.get('sort');
+  return raw && (SORT_OPTIONS as string[]).includes(raw) ? (raw as SortOption) : DEFAULT_SORT;
+}
+
 // Admin address — in production this would come from the contract or environment config
 const ADMIN_ADDRESS = import.meta.env.VITE_ADMIN_ADDRESS ?? null;
 
@@ -93,6 +104,8 @@ export default function App() {
     statusFromQuery(params.get('status'))
   );
   const [page, setPage] = useState(Number(params.get('page') ?? 1) || 1);
+  // Sort order, synced to `?sort=` (Issue #592)
+  const [sort, setSort] = useState<SortOption>(() => parseSortFromUrl());
 
   // Debounced search — 300 ms delay (Issue #17)
   const debouncedSearch = useDebounce(search, 300);
@@ -103,18 +116,20 @@ export default function App() {
     if (debouncedSearch) sp.set('q', debouncedSearch); else sp.delete('q');
     if (statusFilter !== 'All') sp.set('status', statusToQuery(statusFilter)); else sp.delete('status');
     if (page > 1) sp.set('page', String(page)); else sp.delete('page');
+    if (sort !== DEFAULT_SORT) sp.set('sort', sort); else sp.delete('sort');
     const newSearch = sp.toString();
     const newUrl = newSearch ? `?${newSearch}` : window.location.pathname;
     window.history.replaceState(null, '', newUrl);
   }, [debouncedSearch, statusFilter, page]);
 
-  // Restore state from URL on popstate (browser back/forward) (Issue #17 + #377)
+  // Restore state from URL on popstate (browser back/forward) (Issue #17 + #377 + #592)
   useEffect(() => {
     const onPop = () => {
       const sp = new URLSearchParams(window.location.search);
       setSearch(sp.get('q') ?? '');
       setStatusFilter(statusFromQuery(sp.get('status')));
       setPage(Number(sp.get('page') ?? 1) || 1);
+      setSort(parseSortFromUrl());
       // Deep-link: browser back closes the modal / restores the list
       setProposalIdParam(parseProposalIdFromUrl());
       // Deep-link: browser back restores/clears the proposer profile view
@@ -232,6 +247,22 @@ export default function App() {
     window.scrollTo({ top: scrollPositionRef.current });
   };
 
+  // Sort the loaded proposals client-side before filtering/pagination (Issue #592)
+  const sortedProposals = useMemo(() => {
+    const list = [...proposals];
+    switch (sort) {
+      case 'oldest':
+        return list.sort((a, b) => Number(a.id) - Number(b.id));
+      case 'votes':
+        return list.sort((a, b) => (b.votesFor + b.votesAgainst) - (a.votesFor + a.votesAgainst));
+      case 'quorum':
+        return list.sort((a, b) => (b.quorumReached ? 1 : 0) - (a.quorumReached ? 1 : 0));
+      case 'newest':
+      default:
+        return list.sort((a, b) => Number(b.id) - Number(a.id));
+    }
+  }, [proposals, sort]);
+
   // Filter computation memoised on the inputs that actually affect the result
   // set (Issue #389). Unrelated state changes (polling updates, theme, etc.)
   // do not recompute this.
@@ -244,7 +275,7 @@ export default function App() {
     });
   }, [proposals, debouncedSearch, statusFilter]);
 
-  // Reset to page 1 whenever search or filter changes so the user always
+  // Reset to page 1 whenever search, filter or sort changes so the user always
   // starts at the beginning of the new result set.
   useEffect(() => {
     setPage(1);
