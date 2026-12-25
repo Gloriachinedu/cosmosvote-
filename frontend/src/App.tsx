@@ -34,6 +34,8 @@ import './responsive.css';
 // they are only fetched when the user actually visits the relevant tab.
 const GovernanceAnalytics = lazy(() => import('./components/GovernanceAnalytics'));
 const DelegationPanel = lazy(() => import('./components/DelegationPanel'));
+const ProposerProfile = lazy(() => import('./components/ProposerProfile'));
+const TimelineView = lazy(() => import('./components/TimelineView'));
 
 const PAGE_SIZE = 10;
 
@@ -41,6 +43,7 @@ const PAGE_SIZE = 10;
 const ADMIN_ADDRESS = import.meta.env.VITE_ADMIN_ADDRESS ?? null;
 
 type AppTab = 'proposals' | 'dashboard' | 'treasury';
+type ProposalLayout = 'grid' | 'timeline';
 
 // Parse a proposal id from `/?proposal=<id>` or `/proposals/<id>` (Issue #394)
 function parseProposalIdFromUrl(): string | null {
@@ -48,6 +51,12 @@ function parseProposalIdFromUrl(): string | null {
   const fromQuery = sp.get('proposal');
   if (fromQuery) return fromQuery;
   const match = window.location.pathname.match(/^\/proposals\/([^/]+)\/?$/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+// Parse a proposer address from `/proposer/:address` (Issue #542)
+function parseProposerAddressFromUrl(): string | null {
+  const match = window.location.pathname.match(/^\/proposer\/([^/]+)\/?$/);
   return match ? decodeURIComponent(match[1]) : null;
 }
 
@@ -108,6 +117,8 @@ export default function App() {
       setPage(Number(sp.get('page') ?? 1) || 1);
       // Deep-link: browser back closes the modal / restores the list
       setProposalIdParam(parseProposalIdFromUrl());
+      // Deep-link: browser back restores/clears the proposer profile view
+      setProposerAddress(parseProposerAddressFromUrl());
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -117,6 +128,10 @@ export default function App() {
   const [selected, setSelected] = useState<Proposal | null>(null);
   // Deep-link (Issue #394): id parsed from URL, plus not-found flag
   const [proposalIdParam, setProposalIdParam] = useState<string | null>(() => parseProposalIdFromUrl());
+  // Deep-link (Issue #542): proposer address parsed from `/proposer/:address`
+  const [proposerAddress, setProposerAddress] = useState<string | null>(() => parseProposerAddressFromUrl());
+  // Layout toggle for the proposal listing (Issue #547)
+  const [layout, setLayout] = useState<ProposalLayout>('grid');
   const [proposalNotFound, setProposalNotFound] = useState(false);
   const [rpcWarning, setRpcWarning] = useState<string | null>(null);
   const [showFullAddress, setShowFullAddress] = useState(false);
@@ -181,6 +196,18 @@ export default function App() {
       setProposalNotFound(true);
     }
   }, [loading, proposals, proposalIdParam]);
+
+  // Open the proposer profile page and push a deep-link history entry (Issue #542)
+  const openProposer = (address: string) => {
+    setProposerAddress(address);
+    window.history.pushState(null, '', `/proposer/${encodeURIComponent(address)}`);
+  };
+
+  // Leave the proposer profile page (Issue #542)
+  const closeProposer = () => {
+    setProposerAddress(null);
+    window.history.pushState(null, '', '/');
+  };
 
   // Open the detail modal and push a deep-link history entry (Issue #394)
   const openProposal = (proposal: Proposal) => {
@@ -311,6 +338,11 @@ export default function App() {
     refreshBalance().catch(() => {});
   };
 
+  // Refresh proposals (used by analytics refresh + participation score, Issue #543)
+  const refreshProposals = () => {
+    fetchAllProposals().then(setProposals).catch(() => {});
+  };
+
   // Simulate loading state transitions for dashboard and treasury tabs.
   // In production these would drive real fetch calls (e.g. fetchVoteHistory,
   // fetchTreasuryBalance). The skeleton is shown while loadingDashboard /
@@ -415,7 +447,26 @@ export default function App() {
       <ErrorBoundary>
         <main style={{ maxWidth: 900, margin: '0 auto', padding: '2rem 1rem' }}>
 
+          {/* ── Proposer profile page (Issue #542) ── */}
+          {proposerAddress && (
+            <Suspense fallback={<ProposalSkeleton />}>
+              <ProposerProfile
+                address={proposerAddress}
+                proposals={proposals}
+                decimals={decimals}
+                loading={loading}
+                onBack={closeProposer}
+                onOpenProposal={(p) => {
+                  scrollPositionRef.current = window.scrollY;
+                  openProposal(p);
+                }}
+              />
+            </Suspense>
+          )}
+
           {/* ── Tab navigation ── */}
+          {!proposerAddress && (
+          <>
           <nav
             aria-label={t('app.nav.sections')}
             style={{ display: 'flex', gap: '0.25rem', marginBottom: '1.5rem', borderBottom: '2px solid var(--border-color, #e2e8f0)' }}
@@ -461,6 +512,7 @@ export default function App() {
                   votedMap={votedMap}
                   onCreateProposal={() => setActiveTab('proposals')}
                   onDisconnect={disconnect}
+                  onRefreshProposals={refreshProposals}
                 />
                 </ErrorBoundary>
               )
@@ -604,9 +656,7 @@ export default function App() {
               proposals={proposals}
               decimals={decimals}
               votedMap={votedMapBigInt}
-              onRefresh={() =>
-                fetchAllProposals().then(setProposals).catch(() => {})
-              }
+              onRefresh={refreshProposals}
             />
             </ErrorBoundary>
           )}
