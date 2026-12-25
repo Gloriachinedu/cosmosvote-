@@ -36,9 +36,19 @@ cargo build --release --target wasm32-unknown-unknown
 TOKEN_WASM="$ROOT_DIR/target/wasm32-unknown-unknown/release/cosmosvote_token.wasm"
 GOV_WASM="$ROOT_DIR/target/wasm32-unknown-unknown/release/cosmosvote_governance.wasm"
 
+echo ">>> Computing SHA256 checksums..."
+sha256sum "$TOKEN_WASM" > "$TOKEN_WASM.sha256"
+sha256sum "$GOV_WASM" > "$GOV_WASM.sha256"
+
 echo "WASM hashes (record these before promoting to mainnet):"
-sha256sum "$TOKEN_WASM"
-sha256sum "$GOV_WASM"
+cat "$TOKEN_WASM.sha256"
+cat "$GOV_WASM.sha256"
+echo ""
+
+echo ">>> Verifying WASM checksums..."
+sha256sum --check "$TOKEN_WASM.sha256"
+sha256sum --check "$GOV_WASM.sha256"
+echo "Checksums verified."
 echo ""
 
 ADMIN_ADDRESS=$(stellar keys address --secret-key "$STELLAR_SECRET_KEY" 2>/dev/null || \

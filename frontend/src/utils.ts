@@ -1,5 +1,31 @@
+import { StrKey } from '@stellar/stellar-sdk';
+
 export function maskAddress(addr: string): string {
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+}
+
+/**
+ * Validates a Stellar Ed25519 public key (`G...`) using full StrKey
+ * validation, including length, prefix, and checksum verification.
+ *
+ * @param value The raw string to validate.
+ * @returns Whether the value is a valid Stellar address.
+ */
+export function isValidStellarAddress(value: string): boolean {
+  if (typeof value !== 'string') {
+    return false;
+  }
+
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+
+  try {
+    return StrKey.isValidEd25519PublicKey(trimmed);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -36,7 +62,8 @@ export function formatTokenAmount(
     formatted = `${intPart}.${fracPart}`;
   }
 
-  return `${negative ? '-' : ''}${formatted} ${symbol}`;
+  const sign = negative && formatted !== '0.00' && formatted !== '0' ? '-' : '';
+  return `${sign}${formatted} ${symbol}`;
 }
 
 /**
@@ -133,4 +160,76 @@ export function sanitizeWalletMessage(input: string): string {
   }
 
   return result;
+}
+
+/**
+ * A single vote history row used for CSV export.
+ */
+export interface VoteCsvRow {
+  proposalId: bigint | string;
+  proposalTitle: string;
+  vote: string;
+  weight: bigint;
+  timestamp: number | string;
+}
+
+/**
+ * Escapes a single CSV field per RFC 4180: fields containing commas, quotes,
+ * or newlines are wrapped in double quotes with internal quotes doubled.
+ */
+function escapeCsvField(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+/**
+ * Serializes vote history rows into a CSV string with the header row
+ * `proposal_id,proposal_title,vote,weight,timestamp`.
+ *
+ * @param rows The vote history rows to serialize.
+ * @returns The CSV content as a string.
+ */
+export function votesToCsv(rows: VoteCsvRow[]): string {
+  const header = 'proposal_id,proposal_title,vote,weight,timestamp';
+  const lines = rows.map((row) =>
+    [
+      escapeCsvField(String(row.proposalId)),
+      escapeCsvField(String(row.proposalTitle ?? '')),
+      escapeCsvField(String(row.vote ?? '')),
+      escapeCsvField(String(row.weight)),
+      escapeCsvField(String(row.timestamp)),
+    ].join(','),
+  );
+  return [header, ...lines].join('\r\n');
+}
+
+/**
+ * Triggers a client-side download of the given vote history rows as a CSV file.
+ * The filename includes the wallet address and the current date
+ * (`votes-<walletAddress>-<YYYY-MM-DD>.csv`).
+ *
+ * @param walletAddress The connected wallet address.
+ * @param rows The vote history rows to export.
+ */
+export function downloadVotesCsv(walletAddress: string, rows: VoteCsvRow[]): void {
+  const csv = votesToCsv(rows);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+
+  const now = new Date();
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate(),
+  ).padStart(2, '0')}`;
+  const filename = `votes-${walletAddress}-${date}.csv`;
+
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
 }
