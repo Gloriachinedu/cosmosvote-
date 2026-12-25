@@ -237,9 +237,12 @@ async function canVote(proposal: Proposal): Promise<boolean> {
 
 | Field | Detail |
 |-------|--------|
-| **Trigger** | `finalise()` is called before `proposal.end_time` has passed. |
-| **Common causes** | Scripts that finalize immediately after creating a proposal (useful in tests but wrong in production). |
+| **Trigger** | `finalise()` is called while the ledger timestamp is less than or equal to `proposal.end_time`. |
+| **Common causes** | Finalizing before the voting period ends, even if quorum is already met; scripts that finalize immediately after creating a proposal; relying on a local clock that is ahead of the ledger. |
+| **Resolution** | Read `end_time` with `get_proposal(proposal_id)`, wait until the ledger timestamp is strictly greater than it, then call `finalise()` again. Finalization is permissionless after that: any address can call it. |
 | **Client action** | Gate the "Finalize" button behind a timestamp check. Only enable it after `proposal.end_time`. |
+
+See also: [FAQ: Why am I getting VotingStillOpen when finalising?](./faq.md#why-am-i-getting-votingstillopen-when-finalising)
 
 #### `AlreadyVoted` — code 25
 

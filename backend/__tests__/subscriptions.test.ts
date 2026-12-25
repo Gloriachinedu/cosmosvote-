@@ -1,4 +1,5 @@
 import { SubscriptionStore } from '../src/subscriptions';
+import { enforceSubscriptionRateLimit } from '../src/rateLimiter';
 
 /** Create an isolated in-memory store for each test. */
 function makeStore(): SubscriptionStore {
@@ -268,6 +269,114 @@ describe('SubscriptionStore', () => {
       expect(caught).toBeDefined();
       expect(caught.status).toBe(400);
       expect(allowStore.findAll()).toHaveLength(0);
+    });
+  });
+
+  // ── rate limiting ─────────────────────────────────────────────────────────
+
+  describe('rate limiting', () => {
+    interface FakeResponse {
+      statusCode: number;
+      headers: Record<string, string>;
+      body: string;
+      ended: boolean;
+      setHeader: (name: string, value: string | number) => void;
+      getHeader: (name: string) => string | undefined;
+      writeHead: (status: number, headers?: Record<string, string>) => void;
+      end: (body?: string) => void;
+    }
+
+    function makeReq(ip: string): any {
+      return { headers: {}, socket: { remoteAddress: ip } };
+    }
+
+    function makeRes(): FakeResponse {
+      const res: FakeResponse = {
+        statusCode: 200,
+        headers: {},
+        body: '',
+        ended: false,
+        setHeader(name, value) {
+          res.headers[name.toLowerCase()] = String(value);
+        },
+        getHeader(name) {
+          return res.headers[name.toLowerCase()];
+        },
+        writeHead(status, headers) {
+          res.statusCode = status;
+          if (headers) {
+            for (const [k, v] of Object.entries(headers)) {
+              res.headers[k.toLowerCase()] = String(v);
+            }
+          }
+        },
+        end(body) {
+          res.ended = true;
+          if (body !== undefined) res.body = body;
+        },
+      };
+      return res;
+    }
+
+    const savedEnv: Record<string, string | undefined> = {};
+
+    beforeEach(() => {
+      savedEnv.SUBSCRIPTION_RATE_LIMIT_PER_HOUR = process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+      delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+    });
+
+    afterEach(() => {
+      if (savedEnv.SUBSCRIPTION_RATE_LIMIT_PER_HOUR === undefined) {
+        delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+      } else {
+        process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR = savedEnv.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+      }
+    });
+
+    it('allows the first 10 requests from one IP and rejects the 11th with 429', () => {
+      const ip = '203.0.113.10';
+
+      for (let i = 0; i < 10; i++) {
+        const res = makeRes();
+        const allowed = enforceSubscriptionRateLimit(makeReq(ip), res);
+        expect(allowed).toBe(true);
+        expect(res.statusCode).toBe(200);
+      }
+
+      const blockedRes = makeRes();
+      const allowed = enforceSubscriptionRateLimit(makeReq(ip), blockedRes);
+      expect(allowed).toBe(false);
+      expect(blockedRes.statusCode).toBe(429);
+      expect(blockedRes.headers['retry-after']).toBeDefined();
+      expect(Number(blockedRes.headers['retry-after'])).toBeGreaterThan(0);
+    });
+
+    it('still allows requests from a different IP after one IP is limited', () => {
+      const limitedIp = '203.0.113.20';
+      for (let i = 0; i < 10; i++) {
+        enforceSubscriptionRateLimit(makeReq(limitedIp), makeRes());
+      }
+
+      const blocked = makeRes();
+      expect(enforceSubscriptionRateLimit(makeReq(limitedIp), blocked)).toBe(false);
+      expect(blocked.statusCode).toBe(429);
+
+      const otherRes = makeRes();
+      expect(enforceSubscriptionRateLimit(makeReq('203.0.113.21'), otherRes)).toBe(true);
+      expect(otherRes.statusCode).toBe(200);
+    });
+
+    it('respects a custom SUBSCRIPTION_RATE_LIMIT_PER_HOUR value', () => {
+      process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR = '2';
+      const ip = '203.0.113.30';
+
+      expect(enforceSubscriptionRateLimit(makeReq(ip), makeRes())).toBe(true);
+      expect(enforceSubscriptionRateLimit(makeReq(ip), makeRes())).toBe(true);
+
+      const blocked = makeRes();
+      expect(enforceSubscriptionRateLimit(makeReq(ip), blocked)).toBe(false);
+      expect(blocked.statusCode).toBe(429);
+      expect(blocked.headers['retry-after']).toBeDefined();
     });
   });
 });

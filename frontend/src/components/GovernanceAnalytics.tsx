@@ -15,6 +15,7 @@
 import { useMemo, useEffect, useState, useCallback } from 'react';
 import type { Proposal, VoteRecord } from '../types';
 import { formatTokenAmount } from '../utils';
+import { ACTIVE_NETWORK } from '../config/network';
 
 interface Props {
   proposals: Proposal[];
@@ -41,6 +42,12 @@ function turnoutPct(p: Proposal): number {
   return Math.min(100, Math.round(Number((total * 100n) / p.quorum)));
 }
 
+interface LeaderboardEntry {
+  address: string;
+  voteCount: number;
+  totalWeight: bigint;
+}
+
 interface AnalyticsData {
   passCount: number;
   rejectCount: number;
@@ -49,6 +56,25 @@ interface AnalyticsData {
   turnoutByProposal: { id: string; title: string; pct: number }[];
   walletVoteCount: number;
   walletTotalWeight: bigint;
+  leaderboard: LeaderboardEntry[];
+}
+
+/** Mask an address, keeping the first 4 and last 4 characters. */
+function maskAddress(address: string): string {
+  if (address.length <= 8) return address;
+  return `${address.slice(0, 4)}…${address.slice(-4)}`;
+}
+
+/** Build a Stellar explorer URL for an address, network-aware via ACTIVE_NETWORK. */
+function explorerUrl(address: string): string {
+  const network = String(ACTIVE_NETWORK ?? 'testnet').toLowerCase();
+  const base =
+    network === 'public' || network === 'mainnet'
+      ? 'https://stellar.expert/explorer/public'
+      : network === 'futurenet'
+        ? 'https://stellar.expert/explorer/futurenet'
+        : 'https://stellar.expert/explorer/testnet';
+  return `${base}/account/${address}`;
 }
 
 function computeAnalytics(
@@ -82,7 +108,37 @@ function computeAnalytics(
     walletTotalWeight += record.weight;
   }
 
-  return { passCount, rejectCount, passRate, avgTurnout, turnoutByProposal, walletVoteCount, walletTotalWeight };
+  // Leaderboard: aggregate votedMap entries by voter address
+  const byVoter = new Map<string, LeaderboardEntry>();
+  for (const record of votedMap.values()) {
+    const address = record.voter;
+    if (!address) continue;
+    const existing = byVoter.get(address);
+    if (existing) {
+      existing.voteCount += 1;
+      existing.totalWeight += record.weight;
+    } else {
+      byVoter.set(address, { address, voteCount: 1, totalWeight: record.weight });
+    }
+  }
+  const leaderboard = Array.from(byVoter.values())
+    .sort((a, b) => {
+      if (b.totalWeight > a.totalWeight) return 1;
+      if (b.totalWeight < a.totalWeight) return -1;
+      return b.voteCount - a.voteCount;
+    })
+    .slice(0, 10);
+
+  return {
+    passCount,
+    rejectCount,
+    passRate,
+    avgTurnout,
+    turnoutByProposal,
+    walletVoteCount,
+    walletTotalWeight,
+    leaderboard,
+  };
 }
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
@@ -231,6 +287,101 @@ function PassRateBar({ passCount, rejectCount }: { passCount: number; rejectCoun
   );
 }
 
+/** Top voters leaderboard with masked addresses, expand toggle and explorer links. */
+function ParticipationLeaderboard({
+  entries,
+  decimals,
+}: {
+  entries: LeaderboardEntry[];
+  decimals: number;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (entries.length === 0) {
+    return (
+      <p style={{ color: 'var(--text-muted, #94a3b8)', fontSize: '0.875rem' }}>
+        No voter participation data yet.
+      </p>
+    );
+  }
+
+  return (
+    <div>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: '0.5rem',
+        }}
+      >
+        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted, #64748b)' }}>
+          Top {entries.length} voters by cumulative vote weight
+        </span>
+        <button
+          onClick={() => setExpanded(prev => !prev)}
+          aria-expanded={expanded}
+          aria-label={expanded ? 'Hide full voter addresses' : 'Show full voter addresses'}
+          style={{
+            background: 'none',
+            border: '1px solid var(--border-color, #d1d5db)',
+            borderRadius: 6,
+            padding: '0.2rem 0.5rem',
+            fontSize: '0.7rem',
+            cursor: 'pointer',
+            color: 'var(--text-muted, #64748b)',
+          }}
+        >
+          {expanded ? 'Hide addresses' : 'Show addresses'}
+        </button>
+      </div>
+      <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+        {entries.map((entry, idx) => (
+          <li
+            key={entry.address}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              fontSize: '0.75rem',
+              padding: '0.3rem 0.4rem',
+              borderRadius: 6,
+              background: idx % 2 === 0 ? 'var(--bg-stat, #f8fafc)' : 'transparent',
+            }}
+          >
+            <span style={{ width: 24, fontWeight: 700, color: 'var(--text-muted, #64748b)', flexShrink: 0 }}>
+              #{idx + 1}
+            </span>
+            <a
+              href={explorerUrl(entry.address)}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={entry.address}
+              style={{
+                flex: 1,
+                fontFamily: 'monospace',
+                color: COLORS.active,
+                textDecoration: 'none',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {expanded ? entry.address : maskAddress(entry.address)}
+            </a>
+            <span style={{ color: 'var(--text-muted, #64748b)', flexShrink: 0 }}>
+              {entry.voteCount} {entry.voteCount === 1 ? 'vote' : 'votes'}
+            </span>
+            <span style={{ fontWeight: 600, color: 'var(--text-primary, #1e293b)', flexShrink: 0 }}>
+              {formatTokenAmount(entry.totalWeight, decimals)}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }: Props) {
@@ -350,6 +501,22 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
         >
           <PassRateBar passCount={data.passCount} rejectCount={data.rejectCount} />
         </div>
+      </div>
+
+      {/* Participation leaderboard */}
+      <div
+        style={{
+          background: 'var(--bg-card, #fff)',
+          border: '1px solid var(--border-color, #e2e8f0)',
+          borderRadius: 10,
+          padding: '1rem',
+          marginTop: '1.25rem',
+        }}
+      >
+        <h3 style={{ margin: '0 0 0.5rem', fontSize: '0.95rem', color: 'var(--text-primary, #1e293b)' }}>
+          🏆 Participation Leaderboard
+        </h3>
+        <ParticipationLeaderboard entries={data.leaderboard} decimals={decimals} />
       </div>
 
       {/* Colour-blindness legend note */}

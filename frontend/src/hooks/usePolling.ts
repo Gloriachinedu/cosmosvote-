@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 interface PollingOptions {
   interval?: number;   // ms between polls, default 15000

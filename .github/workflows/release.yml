@@ -192,6 +192,7 @@ jobs:
 
       - name: Prepare release artifacts
         run: |
+          set -euo pipefail
           mkdir -p release
           cp target/wasm32-unknown-unknown/release/cosmosvote_governance.wasm release/
           cp target/wasm32-unknown-unknown/release/cosmosvote_token.wasm release/
@@ -202,6 +203,15 @@ jobs:
           done
           cat checksums.sha256
           cat *.wasm.sha256
+
+      - name: Verify release checksums
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum -c checksums.sha256
+          for wasm in *.wasm; do
+            sha256sum -c "$wasm.sha256"
+          done
 
       - name: Extract changelog entry
         id: changelog
@@ -233,5 +243,8 @@ jobs:
             release/cosmosvote_token.wasm
             release/cosmosvote_token.wasm.sha256
             release/checksums.sha256
+            release/sbom-rust.cdx.json
+            release/sbom-node.cdx.json
+            release/sbom-node.spdx.json
           draft: false
           prerelease: false
