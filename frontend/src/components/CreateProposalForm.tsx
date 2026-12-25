@@ -189,10 +189,45 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
   const [createdProposalId, setCreatedProposalId] = useState<number | null>(null);
   const [shareStatus, setShareStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Tracks the wallet whose draft is currently persisted so we can clean it up
   // when the wallet changes or disconnects.
   const draftOwnerRef = useRef<string | null>(null);
+  const setHasDraft = useWalletStore(state => state.setHasDraft);
+
+  // Track narrow viewports (< 480px) so the duration presets can wrap into two rows.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 479px)');
+    const update = () => setIsNarrow(mq.matches);
+    update();
+    if (mq.addEventListener) {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    mq.addListener(update);
+    return () => mq.removeListener(update);
+  }, []);
+
+  // Keep the wallet store's draft flag in sync with the form contents.
+  useEffect(() => {
+    const hasInput =
+      form.title !== INITIAL_FORM.title ||
+      form.description !== INITIAL_FORM.description ||
+      form.quorum !== INITIAL_FORM.quorum ||
+      form.duration !== INITIAL_FORM.duration ||
+      form.discussion_url !== INITIAL_FORM.discussion_url;
+    setHasDraft(hasInput);
+  }, [form, setHasDraft]);
+
+  // Clear the draft flag when the form unmounts.
+  useEffect(() => {
+    return () => {
+      setHasDraft(false);
+    };
+  }, [setHasDraft]);
+=======
 
   // On mount / wallet change: check for a saved draft and prompt the user to restore it
   useEffect(() => {
@@ -267,7 +302,10 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
   function handleDiscardDraft() {
     void clearDraft(walletAddress);
+    setForm(INITIAL_FORM);
+    setTouched({});
     setShowRestorePrompt(false);
+    setHasDraft(false);
   }
 
   async function handleShare(proposalId: number) {
@@ -382,6 +420,7 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
             : 0;
           // Clear the draft on successful submission
           void clearDraft(walletAddress);
+          setHasDraft(false);
           onSuccess(returnedId);
           return;
         }
@@ -400,6 +439,8 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
 
   const inputStyle = (field: keyof FormState): React.CSSProperties => ({
     width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
     padding: '0.5rem 0.75rem',
     border: `1px solid ${touched[field] && errors[field] ? '#dc2626' : '#d1d5db'}`,
     borderRadius: 6,
@@ -452,6 +493,8 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
           width: '90%',
           maxHeight: '90vh',
           overflowY: 'auto',
+          overflowX: 'hidden',
+          boxSizing: 'border-box',
           boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
         }}
         onClick={e => e.stopPropagation()}
@@ -629,8 +672,8 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
           </div>
         )}
 
-        <form onSubmit={handleSubmit} noValidate>
-          <div style={{ display: 'grid', gap: '1rem' }}>
+        <form onSubmit={handleSubmit} noValidate style={{ maxWidth: '100%' }}>
+          <div style={{ display: 'grid', gap: '1rem', maxWidth: '100%', minWidth: 0 }}>
 
             {/* Title */}
             <div>
@@ -700,14 +743,16 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
                 onBlur={() => handleBlur('quorum')}
                 placeholder={t('createProposal.placeholders.quorum')}
                 style={inputStyle('quorum')}
-                aria-describedby={errors.quorum ? 'cp-quorum-error' : undefined}
+                aria-describedby={errors.quorum ? 'cp-quorum-error cp-quorum-help' : 'cp-quorum-help'}
                 aria-invalid={touched.quorum && !!errors.quorum}
               />
               {touched.quorum && errors.quorum && (
                 <span id="cp-quorum-error" style={errorStyle}>{errors.quorum}</span>
               )}
-              <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.25rem' }}>
+              <div id="cp-quorum-help" style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.25rem' }}>
                 {t('createProposal.hints.quorum')}
+                {' '}
+                Quorum is calculated as a token-weighted percentage of total supply.
               </div>
             </div>
 
@@ -716,7 +761,15 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
               <label htmlFor="cp-duration" style={labelStyle}>
                 {t('createProposal.fields.duration')} <span style={{ color: '#dc2626' }}>*</span>
               </label>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: '0.5rem',
+                  flexWrap: 'wrap',
+                  marginBottom: '0.5rem',
+                  maxWidth: '100%',
+                }}
+              >
                 {DURATION_PRESETS.map(p => (
                   <button
                     key={p.value}
@@ -731,6 +784,12 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
                       color: form.duration === p.value ? '#2563eb' : '#555',
                       fontSize: '0.75rem',
                       cursor: 'pointer',
+                      boxSizing: 'border-box',
+                      flex: isNarrow ? '0 0 calc(50% - 0.25rem)' : '0 0 auto',
+                      maxWidth: '100%',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
                     }}
                   >
                     {t(p.labelKey)}

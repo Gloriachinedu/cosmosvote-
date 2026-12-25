@@ -10,12 +10,14 @@ interface WalletState {
   tokenBalance: bigint | null;
   balanceLoading: boolean;
   showModal: boolean;
+  hasDraft: boolean;
 
   // Actions
   openModal: () => void;
   closeModal: () => void;
   connect: (wallet: WalletName) => Promise<void>;
   disconnect: () => void;
+  setHasDraft: (value: boolean) => void;
   refreshBalance: () => Promise<void>;
   startBalancePolling: () => void;
   stopBalancePolling: () => void;
@@ -37,9 +39,11 @@ export const useWalletStore = create<WalletState>((set, get) => ({
   tokenBalance: null,
   balanceLoading: false,
   showModal: false,
+  hasDraft: false,
 
   openModal: () => set({ showModal: true }),
   closeModal: () => set({ showModal: false }),
+  setHasDraft: (value) => set({ hasDraft: value }),
 
   connect: async (wallet) => {
     let address: string | null = null;
@@ -76,7 +80,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
     get().stopBalancePolling();
     sessionStorage.removeItem('cosmosvote-wallet-address');
     sessionStorage.removeItem('cosmosvote-wallet-name');
-    set({ walletAddress: null, walletName: null, tokenBalance: null, balanceLoading: false });
+    set({ walletAddress: null, walletName: null, tokenBalance: null, balanceLoading: false, hasDraft: false });
   },
 
   refreshBalance: async () => {

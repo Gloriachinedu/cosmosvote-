@@ -3,6 +3,7 @@
    Breakpoints:  ≥1024 desktop  |  768-1023 tablet  |  <768 mobile  |  <480 small-mobile
    Issue #266 – Responsive mobile layout for proposal browsing
    Issue #405 – Improve mobile layout of ProposalCard vote bar
+   Issue #549 – Mobile-first redesign of CreateProposalForm
    ============================================================= */
 
 /* ── Base / shared layout helpers ── */
@@ -112,6 +113,42 @@
   flex-shrink: 0;
 }
 
+/* ── CreateProposalForm (Issue #549) ── */
+.create-proposal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.create-proposal-form input,
+.create-proposal-form textarea,
+.create-proposal-form select {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.duration-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.duration-presets > * {
+  flex: 0 0 auto;
+}
+
+/* Inline contextual help for the quorum input */
+.quorum-help {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--color-text-muted, #888);
+  word-break: break-word;
+}
+
 /* ── 1024px and below ── */
 @media (max-width: 1024px) {
   .main-content {
@@ -206,6 +243,29 @@
     word-break: break-all;
     font-size: 0.8rem;
   }
+
+  /* Issue #549 – duration presets wrap to two rows instead of overflowing */
+  .duration-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .duration-presets > * {
+    flex: 1 1 calc(50% - 0.25rem);
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  /* Issue #549 – quorum inline help text */
+  .quorum-help {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 0.75rem;
+    line-height: 1.35;
+    color: var(--color-text-muted, #888);
+    word-break: break-word;
+  }
 }
 
 /* ── 375px and below (narrow mobile) – Issue #405 ── */
@@ -290,5 +350,38 @@
     flex-wrap: wrap;
     gap: 0.2rem 0.4rem;
     font-size: 0.65rem;
+  }
+
+  /* Issue #549 – no horizontal scroll on any form input at 320px */
+  .create-proposal-form input,
+  .create-proposal-form textarea,
+  .create-proposal-form select,
+  .create-proposal-form button {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .create-proposal-form {
+    padding: 0;
+    gap: 0.75rem;
+  }
+
+  .duration-presets {
+    gap: 0.375rem;
+  }
+
+  .duration-presets > * {
+    flex: 1 1 calc(50% - 0.1875rem);
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0.375rem 0.5rem;
+    font-size: 0.75rem;
+  }
+
+  .quorum-help {
+    font-size: 0.7rem;
+    line-height: 1.3;
   }
 }

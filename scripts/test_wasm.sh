@@ -64,6 +64,38 @@ for wasm in "$TOKEN_WASM" "$GOV_WASM"; do
   fi
 done
 
+log INFO "Computing SHA256 checksums..."
+CHECKSUM_FILE="$ROOT_DIR/target/wasm32-unknown-unknown/release/checksums.sha256"
+: > "$CHECKSUM_FILE"
+for wasm in "$TOKEN_WASM" "$GOV_WASM"; do
+  if command -v sha256sum &>/dev/null; then
+    checksum=$(sha256sum "$wasm" | awk '{print $1}')
+  elif command -v shasum &>/dev/null; then
+    checksum=$(shasum -a 256 "$wasm" | awk '{print $1}')
+  else
+    log ERROR "Neither sha256sum nor shasum is available"
+    exit 1
+  fi
+  echo "$checksum  $(basename "$wasm")" >> "$CHECKSUM_FILE"
+  log INFO "  ✓ $(basename "$wasm"): $checksum"
+done
+log INFO "Checksums written to $CHECKSUM_FILE"
+
+log INFO "Verifying checksums against existing checksum files..."
+for wasm in "$TOKEN_WASM" "$GOV_WASM"; do
+  name="$(basename "$wasm")"
+  existing="$ROOT_DIR/target/wasm32-unknown-unknown/release/${name}.sha256"
+  if [[ -f "$existing" ]]; then
+    expected=$(awk '{print $1}' "$existing")
+    actual=$(grep "  $name\$" "$CHECKSUM_FILE" | awk '{print $1}')
+    if [[ "$expected" != "$actual" ]]; then
+      log ERROR "Checksum mismatch for $name: expected $expected, got $actual"
+      exit 1
+    fi
+    log INFO "  ✓ $name matches existing checksum file"
+  fi
+done
+
 log INFO "Inspecting WASM exports..."
 if command -v stellar &>/dev/null; then
   log INFO "Token contract interface:"
