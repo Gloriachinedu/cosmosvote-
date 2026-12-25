@@ -24,6 +24,13 @@ import { formatTokenAmount, maskAddress, sanitizeWalletMessage } from '../utils'
 import { explorerAccountUrl } from '../config';
 import { usePolling } from '../hooks/usePolling';
 import { useI18n } from '../i18n/I18nContext';
+import { fetchProposalComments, submitProposalComment } from '../api';
+import type { ProposalComment } from '../types';
+import { Pagination } from './Pagination';
+import { VoteSimulationPreview } from './VoteSimulationPreview';
+
+/** Number of comments shown per page in the discussion thread. */
+const COMMENTS_PAGE_SIZE = 10;
 
 /** Polling interval in ms — configurable via VITE_TALLY_POLL_INTERVAL, default 15 s. */
 const TALLY_POLL_INTERVAL = Number(import.meta.env.VITE_TALLY_POLL_INTERVAL ?? 15_000);
@@ -61,7 +68,6 @@ async function copyToClipboard(text: string): Promise<boolean> {
     return false;
   }
 }
-=======
 
 interface Props {
   proposal: Proposal;
@@ -126,6 +132,21 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
   // AriaLive announcement for tally changes — Issue #397
   const [tallyAnnouncement, setTallyAnnouncement] = useState('');
   const prevTallyRef = useRef<string | null>(null);
+
+  // Discussion comments — Issue #536
+  const [comments, setComments] = useState<ProposalComment[]>([]);
+  const [commentsTotal, setCommentsTotal] = useState(0);
+  const [commentsPage, setCommentsPage] = useState(1);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [commentSubmitError, setCommentSubmitError] = useState<string | null>(null);
+
+  // Vote simulation preview — Issue #537: the vote option the user is
+  // hovering or focusing, used to project the outcome before submitting.
+  const [hoveredVote, setHoveredVote] = useState<VoteChoice | null>(null);
+  const [hoveredChoiceIndex, setHoveredChoiceIndex] = useState<number | null>(null);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -218,6 +239,55 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
       })
       .finally(() => setVotingPowerLoading(false));
   }, [walletAddress]);
+
+  // Load a page of discussion comments — Issue #536
+  const loadComments = useCallback(async (page: number) => {
+    setCommentsLoading(true);
+    setCommentsError(null);
+    try {
+      const result = await fetchProposalComments(Number(p.id), {
+        page,
+        limit: COMMENTS_PAGE_SIZE,
+      });
+      setComments(result.comments);
+      setCommentsTotal(result.total);
+    } catch (e) {
+      setCommentsError(
+        e instanceof Error ? e.message : t('proposalDetail.commentsLoadFailed'),
+      );
+    } finally {
+      setCommentsLoading(false);
+    }
+  }, [p.id, t]);
+
+  useEffect(() => {
+    void loadComments(commentsPage);
+  }, [loadComments, commentsPage]);
+
+  // Submit a new discussion comment — Issue #536
+  const handleSubmitComment = useCallback(async () => {
+    if (!walletAddress) return;
+    const content = commentDraft.trim();
+    if (!content) return;
+    setCommentSubmitting(true);
+    setCommentSubmitError(null);
+    try {
+      await submitProposalComment(Number(p.id), walletAddress, content);
+      setCommentDraft('');
+      // Jump to the first page (newest comments) and refresh the thread.
+      if (commentsPage === 1) {
+        await loadComments(1);
+      } else {
+        setCommentsPage(1);
+      }
+    } catch (e) {
+      setCommentSubmitError(
+        e instanceof Error ? e.message : t('proposalDetail.commentSubmitFailed'),
+      );
+    } finally {
+      setCommentSubmitting(false);
+    }
+  }, [walletAddress, commentDraft, p.id, commentsPage, loadComments, t]);
 
   // Focus the close button when the dialog opens
   useEffect(() => {
@@ -353,18 +423,26 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
 
   // Submit the cancellation only after explicit confirmation — Issue #384
   async function handleConfirmCancel() {
-    await cancelProposal(Number(p.id), cancelReason);
+    const safeReason = sanitizeWalletMessage(cancelReason);
+    await cancelProposal(Number(p.id), safeReason);
     closeCancelConfirm();
   }
 
   // Submit a vote via the connected wallet. Signs and broadcasts a real Soroban transaction.
   async function handleVote(voteInput: VoteInput) {
-    if (!canVote || !walletAddress) return;
+    // Guard against duplicate submissions while a vote is already in flight.
+    if (isVoting || !canVote || !walletAddress) return;
     setIsVoting(true);
     setVoteError(null);
     setVoteConfirmation(null);
     try {
-      const txHash = await castVote(walletAddress, Number(p.id), voteInput, signTransaction);
+      // Sanitize choice labels before they are passed to the contract call so
+      // user-generated content cannot inject misleading text into wallet prompts.
+      const safeVoteInput: VoteInput =
+        typeof voteInput === 'object' && 'choice' in voteInput
+          ? { choice: voteInput.choice }
+          : voteInput;
+      const txHash = await castVote(walletAddress, Number(p.id), safeVoteInput, signTransaction);
       setHasVoted(true);
       const voteLabel =
         typeof voteInput === 'object' && 'choice' in voteInput
@@ -379,11 +457,24 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
       // Refresh the header token balance so it reflects the post-vote state.
       void refreshBalance();
     } catch (e) {
-      setVoteError(
-        t('proposalDetail.voteFailed', {
-          error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
-        }),
-      );
+      // Wallet rejection (user cancelled signing) or any other signing failure.
+      const isRejection =
+        e instanceof Error &&
+        (e.name === 'UserRejectedError' ||
+          /user rejected|rejected by user|cancelled|canceled/i.test(e.message));
+      if (isRejection) {
+        setVoteError(
+          t('proposalDetail.voteRejected', {
+            error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
+          }),
+        );
+      } else {
+        setVoteError(
+          t('proposalDetail.voteFailed', {
+            error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
+          }),
+        );
+      }
     } finally {
       setIsVoting(false);
     }
@@ -406,8 +497,6 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
         style={{ background: '#fff', borderRadius: 12, padding: '2rem', maxWidth: 600, width: '90%', maxHeight: '80vh', overflowY: 'auto' }}
         onClick={e => e.stopPropagation()}
       >
-        {/* Skeleton pulse animation */}
-        <style>{`@keyframes pulse{0%,100%{background-position:100% 50%}50%{background-position:0% 50%}}`}</style>
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1rem' }}>
           <h2 id="proposal-dialog-title" style={{ margin: 0 }}>
@@ -428,10 +517,10 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
         <AriaLive polite={tallyAnnouncement} />
 
         {/* Discussion link — shown only when discussion_url is a valid HTTPS URL */}
-        {p.discussion_url && /^https:\/\/.+/.test(p.discussion_url) && (
+        {p.discussion_url && /^https:\/\/.+/.test(sanitizeWalletMessage(p.discussion_url)) && (
           <p className="no-print" style={{ marginBottom: '1rem' }}>
             <a
-              href={p.discussion_url}
+              href={sanitizeWalletMessage(p.discussion_url)}
               target="_blank"
               rel="noopener noreferrer"
               style={{
@@ -606,13 +695,11 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                     {[100, 80].map(w => (
                       <div
                         key={w}
+                        className="motion-skeleton-line"
                         style={{
                           height: 12,
                           width: `${w}%`,
-                          background: 'linear-gradient(90deg,#e0e7ff 25%,#c7d2fe 50%,#e0e7ff 75%)',
-                          backgroundSize: '200% 100%',
                           borderRadius: 4,
-                          animation: 'pulse 1.4s ease-in-out infinite',
                         }}
                       />
                     ))}
@@ -704,6 +791,10 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                                 checked={isSelected}
                                 disabled={!canVote || isVoting}
                                 onChange={() => setSelectedChoiceIndex(idx)}
+                                onMouseEnter={() => setHoveredChoiceIndex(idx)}
+                                onMouseLeave={() => setHoveredChoiceIndex(null)}
+                                onFocus={() => setHoveredChoiceIndex(idx)}
+                                onBlur={() => setHoveredChoiceIndex(null)}
                                 aria-label={choiceLabel}
                                 aria-pressed={isSelected}
                                 style={{ accentColor: '#2563eb' }}
@@ -770,6 +861,10 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                           <button
                             key={vote}
                             onClick={() => void handleVote(vote)}
+                            onMouseEnter={() => setHoveredVote(vote)}
+                            onMouseLeave={() => setHoveredVote(null)}
+                            onFocus={() => setHoveredVote(vote)}
+                            onBlur={() => setHoveredVote(null)}
                             // aria-pressed reflects whether this choice is the user's current vote
                             aria-pressed={isCurrentVote}
                             // aria-disabled communicates the disabled state to screen readers
@@ -849,9 +944,168 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
             <VoteSimulationPreview
               proposalId={Number(p.id)}
               walletAddress={walletAddress}
+              currentTally={tally}
+              userWeight={
+                ownBalance !== null && delegatedWeight !== null
+                  ? ownBalance + delegatedWeight
+                  : BigInt(0)
+              }
+              decimals={decimals}
+              quorum={p.quorum}
+              pendingVote={hoveredVote}
+              pendingChoiceIndex={hoveredChoiceIndex}
+              choices={safeChoices}
             />
           </div>
         )}
+
+        {/* ── Discussion comments — Issue #536 ── */}
+        <section
+          className="no-print"
+          aria-labelledby="proposal-comments-heading"
+          style={{ marginTop: '1.5rem', borderTop: '1px solid #e5e7eb', paddingTop: '1rem' }}
+        >
+          <h3 id="proposal-comments-heading" style={{ margin: '0 0 0.75rem', fontSize: '1rem' }}>
+            💬 {t('proposalDetail.comments')}
+            {commentsTotal > 0 && (
+              <span style={{ marginLeft: '0.5rem', fontSize: '0.8rem', color: '#6b7280', fontWeight: 400 }}>
+                ({commentsTotal})
+              </span>
+            )}
+          </h3>
+
+          {commentsLoading && (
+            <p role="status" style={{ fontSize: '0.875rem', color: '#6b7280' }}>
+              {t('proposalDetail.commentsLoading')}
+            </p>
+          )}
+
+          {commentsError && (
+            <div
+              role="alert"
+              style={{
+                padding: '0.5rem 0.75rem', background: '#fee2e2', borderRadius: 6,
+                fontSize: '0.8rem', color: '#991b1b', marginBottom: '0.75rem',
+              }}
+            >
+              ⚠️ {commentsError}
+            </div>
+          )}
+
+          {!commentsLoading && !commentsError && comments.length === 0 && (
+            <p style={{ fontSize: '0.875rem', color: '#6b7280' }}>
+              {t('proposalDetail.noComments')}
+            </p>
+          )}
+
+          {comments.length > 0 && (
+            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              {comments.map(comment => (
+                <li
+                  key={comment.id}
+                  style={{
+                    padding: '0.6rem 0.75rem',
+                    background: '#f9fafb',
+                    border: '1px solid #e5e7eb',
+                    borderRadius: 6,
+                    fontSize: '0.875rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                    <span
+                      title={comment.wallet_address}
+                      style={{ fontWeight: 600, color: '#374151', fontSize: '0.8rem' }}
+                    >
+                      {maskAddress(comment.wallet_address)}
+                    </span>
+                    <time
+                      dateTime={new Date(comment.created_at).toISOString()}
+                      style={{ color: '#6b7280', fontSize: '0.75rem' }}
+                    >
+                      {new Date(comment.created_at).toLocaleString()}
+                    </time>
+                  </div>
+                  <p style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: '#1f2937' }}>
+                    {comment.content}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {commentsTotal > COMMENTS_PAGE_SIZE && (
+            <Pagination
+              page={commentsPage}
+              pageSize={COMMENTS_PAGE_SIZE}
+              total={commentsTotal}
+              onPageChange={setCommentsPage}
+            />
+          )}
+
+          {walletAddress ? (
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                void handleSubmitComment();
+              }}
+              style={{ marginTop: '0.75rem' }}
+            >
+              <label
+                htmlFor="proposal-comment-input"
+                style={{ display: 'block', fontSize: '0.8rem', fontWeight: 500, marginBottom: '0.35rem', color: '#374151' }}
+              >
+                {t('proposalDetail.addComment')}
+              </label>
+              <textarea
+                id="proposal-comment-input"
+                value={commentDraft}
+                onChange={e => setCommentDraft(e.target.value)}
+                rows={3}
+                maxLength={2000}
+                disabled={commentSubmitting}
+                placeholder={t('proposalDetail.commentPlaceholder')}
+                style={{
+                  width: '100%', boxSizing: 'border-box', padding: '0.5rem',
+                  borderRadius: 6, border: '1px solid #d1d5db', fontSize: '0.875rem',
+                  resize: 'vertical',
+                }}
+              />
+              {commentSubmitError && (
+                <div
+                  role="alert"
+                  style={{
+                    marginTop: '0.35rem', padding: '0.4rem 0.6rem', background: '#fee2e2',
+                    borderRadius: 5, fontSize: '0.8rem', color: '#991b1b',
+                  }}
+                >
+                  ⚠️ {commentSubmitError}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={commentSubmitting || commentDraft.trim().length === 0}
+                aria-busy={commentSubmitting}
+                style={{
+                  marginTop: '0.5rem',
+                  padding: '0.5rem 1rem',
+                  background: commentSubmitting || commentDraft.trim().length === 0 ? '#e5e7eb' : '#2563eb',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 6,
+                  cursor: commentSubmitting || commentDraft.trim().length === 0 ? 'not-allowed' : 'pointer',
+                  fontWeight: 600,
+                  fontSize: '0.8rem',
+                }}
+              >
+                {commentSubmitting ? t('proposalDetail.submitting') : t('proposalDetail.postComment')}
+              </button>
+            </form>
+          ) : (
+            <p style={{ fontSize: '0.8rem', color: '#6b7280', marginTop: '0.5rem' }}>
+              {t('proposalDetail.connectWalletToComment')}
+            </p>
+          )}
+        </section>
 
         {/* Already voted confirmation (when loaded from chain, not just submitted) */}
         {walletAddress && hasVoted && !voteConfirmation && voteRecord && (

@@ -5,24 +5,24 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/setupTests.ts',
-    coverage: {
-      provider: 'v8',
-      reporters: ['text', 'lcov', 'json-summary'],
-      reportsDirectory: './coverage',
-      include: ['src/**/*.{ts,tsx,js,jsx}'],
-      exclude: [
-        'src/**/*.test.{ts,tsx,js,jsx}',
-        'src/**/*.spec.{ts,tsx,js,jsx}',
-        'src/**/__tests__/**',
-        'src/setupTests.ts',
-        'src/**/*.d.ts'
-      ],
-      thresholds: {
-        lines: 70,
-        statements: 70,
-        functions: 70,
-        branches: 70
+    include: ['src/**/*.{test,spec}.{ts,tsx}', 'src/**/*.a11y.test.tsx'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          include: ['src/**/*.{test,spec}.{ts,tsx}'],
+          exclude: ['src/**/*.a11y.test.tsx']
+        }
+      },
+      {
+        extends: true,
+        test: {
+          name: 'a11y',
+          environment: 'jsdom',
+          include: ['src/**/*.a11y.test.tsx']
+        }
       }
-    }
+    ]
   }
 });

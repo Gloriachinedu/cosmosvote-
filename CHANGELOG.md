@@ -2,7 +2,7 @@
 
 All notable changes to CosmosVote are documented here.
 
-Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). .
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
@@ -26,17 +26,17 @@ Add a single line under the appropriate sub-heading inside `[Unreleased]`:
 ### Changed
 - Short description of a behavioural change (#PR-number)
 
-### Fixed
-- Short description of a bug fix (#PR-number)
-
-### Breaking Changes
-- **BREAKING** Short description of the breaking change and migration path (#PR-number)
-
-### Security
-- Short description of a security fix (#PR-number)
+### Deprecated
+- Short description of a feature deprecated but not yet removed (#PR-number)
 
 ### Removed
 - Short description of something removed (#PR-number)
+
+### Fixed
+- Short description of a bug fix (#PR-number)
+
+### Security
+- Short description of a security fix (#PR-number)
 ```
 
 ### Categories
@@ -45,10 +45,12 @@ Add a single line under the appropriate sub-heading inside `[Unreleased]`:
 |----------|----------|
 | `Added` | New feature, function, endpoint, or document |
 | `Changed` | Existing behaviour modified in a non-breaking way |
-| `Fixed` | Bug or incorrect behaviour corrected |
-| `Breaking Changes` | Callers must update code or config to upgrade |
-| `Security` | Vulnerability patched or hardening added |
+| `Deprecated` | Feature still available but scheduled for removal |
 | `Removed` | Feature or API removed |
+| `Fixed` | Bug or incorrect behaviour corrected |
+| `Security` | Vulnerability patched or hardening added |
+
+Breaking changes are recorded under `Changed` (or `Removed` when an API is dropped) and prefixed with `**BREAKING**`, including the migration path.
 
 ### Commit and PR conventions
 
@@ -70,7 +72,7 @@ The commit type maps directly to a changelog category:
 | `fix` | Fixed |
 | `refactor` | Changed |
 | `docs` | Added (if user-visible) |
-| `feat!` / `BREAKING CHANGE` footer | Breaking Changes |
+| `feat!` / `BREAKING CHANGE` footer | Changed (prefixed `**BREAKING**`) |
 | `security` | Security |
 
 ### Example entries
@@ -83,11 +85,11 @@ The commit type maps directly to a changelog category:
 - WASM binary size budget enforcement in CI (#315)
 - Preview deployment workflow for frontend PRs (#318)
 
+### Changed
+- **BREAKING** `initialise` renamed to `initialize` — update all contract invocation scripts (#201)
+
 ### Fixed
 - Double-vote guard now checked before token balance lookup (#142)
-
-### Breaking Changes
-- **BREAKING** `initialise` renamed to `initialize` — update all contract invocation scripts (#201)
 
 ### Security
 - Replaced unchecked arithmetic with `checked_add` in vote tallying (#178)
@@ -113,7 +115,7 @@ If the automated workflow is unavailable, cut a release by hand:
 
 1. Rename `[Unreleased]` to the new version with today's date:
    ```
-   ## [1.1.0] — 2026-07-01
+   ## [1.1.0] - 2026-07-01
    ```
 2. Add a fresh empty `[Unreleased]` section above it.
 3. Add a comparison link at the bottom of the file:
@@ -128,9 +130,21 @@ If the automated workflow is unavailable, cut a release by hand:
 
 ## [Unreleased]
 
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
 ---
 
-## [1.0.0] — 2026-05-17
+## [1.0.0] - 2026-05-17
 
 ### Added
 
@@ -154,4 +168,4 @@ If the automated workflow is unavailable, cut a release by hand:
 - Full documentation: README, ADRs, security docs, examples
 
 [Unreleased]: https://github.com/mercyJJ/cosmosvote/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/mercyJJ/cosmosvote/releases/tag/v1.0.0
+[1.0.0]: https://github.com/mercyJJ/cosmosvote/compare/v0.0.0...v1.0.0

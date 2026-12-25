@@ -39,6 +39,13 @@ function isDatabaseUnavailable(error: unknown): boolean {
   );
 }
 
+export interface FaucetClaimHistoryEntry {
+  amount: string;
+  symbol: string;
+  transactionHash: string;
+  claimedAtMs: number;
+}
+
 export class FaucetClaimStore {
   private readonly db: Database.Database;
   // FIFO queue that serializes all write operations on the single connection.
@@ -55,6 +62,20 @@ export class FaucetClaimStore {
           wallet_address TEXT PRIMARY KEY,
           claimed_at_ms INTEGER NOT NULL
         )
+      `);
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS faucet_claim_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          wallet_address TEXT NOT NULL,
+          claimed_at_ms INTEGER NOT NULL,
+          amount TEXT NOT NULL,
+          symbol TEXT NOT NULL,
+          transaction_hash TEXT NOT NULL
+        )
+      `);
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_faucet_claim_history_wallet
+          ON faucet_claim_history (wallet_address, claimed_at_ms DESC)
       `);
       // Verify the connection is healthy before serving traffic.
       this.db.prepare('SELECT 1').get();
@@ -121,6 +142,50 @@ export class FaucetClaimStore {
         this.wrapError(error);
       }
     });
+  }
+
+  recordClaim(
+    address: string,
+    claimedAt: number,
+    amount: string,
+    symbol: string,
+    transactionHash: string,
+  ): Promise<void> {
+    return this.enqueueWrite(() => {
+      try {
+        this.db.prepare(
+          `INSERT INTO faucet_claim_history
+            (wallet_address, claimed_at_ms, amount, symbol, transaction_hash)
+           VALUES (?, ?, ?, ?, ?)`
+        ).run(address, claimedAt, amount, symbol, transactionHash);
+      } catch (error) {
+        this.wrapError(error);
+      }
+    });
+  }
+
+  listClaims(walletAddress: string): FaucetClaimHistoryEntry[] {
+    try {
+      const rows = this.db.prepare(
+        `SELECT amount, symbol, transaction_hash, claimed_at_ms
+           FROM faucet_claim_history
+          WHERE wallet_address = ?
+          ORDER BY claimed_at_ms DESC`
+      ).all(walletAddress) as Array<{
+        amount: string;
+        symbol: string;
+        transaction_hash: string;
+        claimed_at_ms: number;
+      }>;
+      return rows.map(row => ({
+        amount: row.amount,
+        symbol: row.symbol,
+        transactionHash: row.transaction_hash,
+        claimedAtMs: row.claimed_at_ms,
+      }));
+    } catch (error) {
+      this.wrapError(error);
+    }
   }
 
   close(): void {
@@ -258,6 +323,44 @@ export function createFaucetServer(
       response.end();
       return;
     }
+    const requestUrl = request.url ?? '';
+    const historyMatch = /^\/api\/faucet\/history\/([^/?#]+)$/.exec(requestUrl);
+    if (request.method === 'GET' && historyMatch) {
+      let historyAddress: string;
+      try {
+        historyAddress = decodeURIComponent(historyMatch[1]);
+      } catch {
+        sendProblem(response, request, {
+          type: PROBLEM_TYPES.internal,
+          title: 'Bad Request',
+          status: 400,
+          detail: 'A valid Stellar public wallet address is required.',
+        });
+        return;
+      }
+      if (!StrKey.isValidEd25519PublicKey(historyAddress)) {
+        sendProblem(response, request, {
+          type: PROBLEM_TYPES.internal,
+          title: 'Bad Request',
+          status: 400,
+          detail: 'A valid Stellar public wallet address is required.',
+        });
+        return;
+      }
+      try {
+        const claims = store.listClaims(historyAddress);
+        sendJson(response, 200, { claims });
+      } catch (error) {
+        if (error instanceof FaucetDatabaseUnavailableError) {
+          response.setHeader('Retry-After', '5');
+          sendJson(response, 503, { error: 'Faucet database is temporarily unavailable. Please retry shortly.' });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
+
     if (request.method !== 'POST' || request.url !== '/api/faucet/claim') {
       sendProblem(response, request, {
         type: PROBLEM_TYPES.notFound,
@@ -334,6 +437,12 @@ export function createFaucetServer(
 
     try {
       const transactionHash = await mint(config, address);
+      const amountDisplay = tokenAmountDisplay(config.amount, config.tokenDecimals);
+      try {
+        await store.recordClaim(address, now, amountDisplay, 'VOTE', transactionHash);
+      } catch (recordError) {
+        if (!(recordError instanceof FaucetDatabaseUnavailableError)) throw recordError;
+      }
       logger.info({
         event: 'faucet_claim',
         outcome: 'success',
@@ -342,7 +451,7 @@ export function createFaucetServer(
         transactionHash,
       });
       sendJson(response, 200, {
-        amount: tokenAmountDisplay(config.amount, config.tokenDecimals),
+        amount: amountDisplay,
         symbol: 'VOTE',
         transactionHash,
         explorerUrl: `${TESTNET_EXPLORER}${transactionHash}`,
@@ -355,6 +464,15 @@ export function createFaucetServer(
           if (!(releaseError instanceof FaucetDatabaseUnavailableError)) throw releaseError;
         }
       }
+      // Log only safe metadata: never include the secret key, Keypair, or env.
+      logger.warn({
+        event: 'faucet_claim',
+        outcome: 'mint_failed',
+        walletHash,
+        timestamp: new Date(now).toISOString(),
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+        claimConsumed: error instanceof FaucetMintError ? error.claimConsumed : false,
+      });
       sendProblem(response, request, {
         type: PROBLEM_TYPES.internal,
         title: 'Bad Gateway',
@@ -392,7 +510,12 @@ export function readFaucetConfig(env: NodeJS.ProcessEnv): FaucetConfig | null {
       throw new Error('invalid public key length');
     }
   } catch {
-    // Never include the secret value in the error message.
+    // Never include the secret value in the error message or logs.
+    logger.error({
+      event: 'faucet_config',
+      outcome: 'invalid_secret_key',
+      errorName: 'InvalidSecretKey',
+    });
     throw new Error('The configured faucet secret key is invalid.');
   }
   const tokenContractId = env.FAUCET_TOKEN_CONTRACT_ID!;

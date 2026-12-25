@@ -4,7 +4,7 @@ CosmosVote implements a strict Content Security Policy to protect users from Cro
 
 ## Policy Overview
 
-The enforced production policy is attached to the CloudFront distribution by Terraform. It is sent as an HTTP response header so directives such as `frame-ancestors` are enforced. Terraform also provisions an API Gateway endpoint and Lambda collector; sanitized violation fields are retained in its CloudWatch log group for 14 days.
+The enforced production policy is attached to the CloudFront distribution by Terraform. It is sent as an HTTP response header so directives such as `frame-ancestors` are enforced. Violation reports are sent to the backend `/csp-report` endpoint, which validates, rate-limits, and stores sanitized reports for operator review.
 
 The policy is:
 
@@ -20,8 +20,17 @@ font-src 'self' data:;
 connect-src 'self' https://soroban-testnet.stellar.org https://soroban-mainnet.stellar.org <configured-faucet-api-origin>;
 frame-ancestors 'none';
 upgrade-insecure-requests;
-report-uri https://<environment-specific-api-gateway>/report;
+report-uri https://<environment-specific-api-origin>/csp-report;
+report-to csp-endpoint;
 ```
+
+The `report-to` directive references a `Report-To` response header that defines the `csp-endpoint` group:
+
+```
+Report-To: {"group":"csp-endpoint","max_age":10886400,"endpoints":[{"url":"https://<environment-specific-api-origin>/csp-report"}]}
+```
+
+`report-uri` is retained alongside `report-to` for browsers that do not yet support the Reporting API.
 
 ### Directive Breakdown
 
@@ -34,6 +43,7 @@ report-uri https://<environment-specific-api-gateway>/report;
     - `https://soroban-mainnet.stellar.org`
 - **`frame-ancestors 'none'`**: Prevent the application from being embedded in iframes (Clickjacking protection).
 - **`upgrade-insecure-requests`**: Instructs browsers to treat all of the site's insecure URLs (those over HTTP) as though they have been replaced with secure URLs (those over HTTPS).
+- **`report-uri` / `report-to`**: Send CSP violation reports to the backend `/csp-report` endpoint so violations in production are captured rather than silently dropped.
 
 ## Implementation
 
@@ -43,6 +53,10 @@ In development, the policy is enforced by the Vite dev server via headers in `fr
 
 ### Production
 
-In production, CloudFront sends the policy using `aws_cloudfront_response_headers_policy.frontend_security`. The API Gateway reporter accepts POSTs at `/report`, applies request throttling, and logs sanitized CSP fields to `/aws/lambda/cosmosvote-csp-reporter-<environment>`.
+In production, CloudFront sends the policy using `aws_cloudfront_response_headers_policy.frontend_security`. Violation reports are POSTed to the backend `/csp-report` endpoint, which:
+
+- **Rate limits** requests per client to prevent denial-of-service abuse of the reporting endpoint.
+- **Sanitizes and stores** the violation fields (document URI, violated directive, blocked URI, source file, line number, disposition) for later analysis.
+- **Exposes an operator summary** of recent violations, grouped by directive and blocked URI, through the admin dashboard.
 
 The policy is also sent by Vite's dev server with local-only HMR allowances. No `unsafe-inline` script permission is used in either policy.
