@@ -1,6 +1,22 @@
+import helmet from 'helmet';
 import { FaucetClaimStore, createFaucetServer, readFaucetConfig } from './faucet';
 import { isOriginAllowed } from './cors';
 import { timingSafeCompare } from './secrets';
+
+// Security headers applied to every faucet response, matching the notification
+// service (backend/src/index.ts):
+//   - Strict-Transport-Security: max-age=31536000; includeSubDomains
+//   - X-Frame-Options: DENY
+//   - X-Content-Type-Options: nosniff
+//   - Referrer-Policy: strict-origin
+// HSTS is only honored by browsers over HTTPS, so the faucet must be served
+// behind a TLS-terminating proxy (or directly over HTTPS) in production.
+const securityHeaders = helmet({
+  hsts: { maxAge: 31536000, includeSubDomains: true },
+  frameguard: { action: 'deny' },
+  noSniff: true,
+  referrerPolicy: { policy: 'strict-origin' },
+});
 
 let config;
 try {
@@ -24,6 +40,7 @@ if (config.secretSource) {
 
 const store = new FaucetClaimStore(config.databasePath);
 const server = createFaucetServer(config, store);
+server.use(securityHeaders);
 server.listen(port, '0.0.0.0', () => {
   console.info(`Testnet token faucet listening on port ${port}`);
 });
@@ -40,10 +57,3 @@ function shutdown(): void {
 
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
-
-main().catch((error) => {
-  console.error(
-    `Failed to start faucet service: ${error instanceof Error ? error.message : String(error)}`,
-  );
-  process.exit(1);
-});

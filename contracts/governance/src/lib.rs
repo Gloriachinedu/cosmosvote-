@@ -3,6 +3,12 @@
 //! Manages the full proposal lifecycle: creation, voting, finalization,
 //! execution, and cancellation. Enforces quorum, prevents double-voting,
 //! and emits on-chain events for every state transition.
+//!
+//! # Soroban gotchas
+//!
+//! Before modifying this contract, review `docs/soroban-gotchas.md` for the
+//! top Soroban-specific development pitfalls (storage TTL expiry, instruction
+//! budget limits, `no_std` constraints, and WASM size limits).
 //! .
 
 #![no_std]

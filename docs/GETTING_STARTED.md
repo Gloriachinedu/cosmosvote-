@@ -33,6 +33,8 @@ make test
 
 All 60+ tests should pass.
 
+> **Heads-up for contract developers:** Soroban has platform-specific pitfalls (storage TTL expiry, instruction budgets, `no_std`, WASM size limits). See [Soroban Gotchas](./soroban-gotchas.md) before modifying contract code.
+
 ## Step 3 — Configure Environment
 
 ```bash
@@ -176,6 +178,7 @@ Each platform must be verified by a developer before this guide is considered cu
 - [Docker Compose setup](./docker-compose.md)
 - [Local deployment](./local-deployment.md)
 - [Local node testing](./local-node-testing.md)
+- [Soroban Gotchas](./soroban-gotchas.md)
 
 ## Next Steps
 
@@ -183,6 +186,7 @@ Each platform must be verified by a developer before this guide is considered cu
 - Review the [Storage Model](./storage.md)
 - Check the [Error Reference](./errors.md)
 - Browse [Architecture Decision Records](./adr/)
+- **Before writing contract code**, read the [Soroban Gotchas](./soroban-gotchas.md) guide — it covers storage TTL expiry, instruction budgets, `no_std` constraints, and WASM size limits.
 
 ## Promotion Workflow: local → testnet → mainnet
 
