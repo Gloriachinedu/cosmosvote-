@@ -243,5 +243,8 @@ jobs:
             release/cosmosvote_token.wasm
             release/cosmosvote_token.wasm.sha256
             release/checksums.sha256
+            release/sbom-rust.cdx.json
+            release/sbom-node.cdx.json
+            release/sbom-node.spdx.json
           draft: false
           prerelease: false

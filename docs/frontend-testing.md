@@ -8,6 +8,112 @@ This guide explains how to set up, run, and extend the frontend test suite for C
 
 The frontend uses [Vitest](https://vitest.dev/) as the test runner and [@testing-library/react](https://testing-library.com/docs/react-testing-library/intro/) for component testing. Vitest is Vite-native — it re-uses the same `vite.config.ts` configuration so tests run with zero extra build setup.
 
+End-to-end (E2E) tests are written with [Playwright](https://playwright.dev/) and exercise the full user journey in a real browser (connect wallet → create proposal → vote → see result) against a local Stellar node started with Docker Compose.
+
+---
+
+## E2E Testing with Playwright
+
+### Setup
+
+Playwright is a dev dependency. Install it and download the browser binaries once:
+
+```bash
+cd frontend
+npm install --save-dev @playwright/test
+npx playwright install --with-deps chromium
+```
+
+Add the E2E script to `frontend/package.json`:
+
+```json
+{
+  "scripts": {
+    "test:e2e": "playwright test"
+  }
+}
+```
+
+Playwright is configured in `frontend/playwright.config.ts`. It starts the Vite dev server automatically (via `webServer`) and points the app at the local Stellar node:
+
+```ts
+import { defineConfig, devices } from '@playwright/test';
+
+export default defineConfig({
+  testDir: './e2e',
+  timeout: 60_000,
+  use: {
+    baseURL: 'http://localhost:5173',
+    trace: 'on-first-retry',
+  },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  webServer: {
+    command: 'npm run dev',
+    url: 'http://localhost:5173',
+    reuseExistingServer: !process.env.CI,
+  },
+});
+```
+
+### Starting the local Stellar node
+
+E2E tests run against a local Stellar node (and Soroban RPC) provided by Docker Compose:
+
+```bash
+# From the repository root — start the local node in the background
+docker compose up -d stellar
+
+# Wait until the node is healthy
+docker compose ps
+```
+
+Stop the node when you are done:
+
+```bash
+docker compose down
+```
+
+### Running E2E tests
+
+```bash
+# Ensure the local Stellar node is running first
+docker compose up -d stellar
+
+# Run the full E2E suite
+cd frontend && npm run test:e2e
+
+# Run in headed mode to watch the browser
+cd frontend && npm run test:e2e -- --headed
+
+# Run a single spec
+cd frontend && npm run test:e2e -- e2e/vote.spec.ts
+
+# Open the HTML report after a run
+cd frontend && npx playwright show-report
+```
+
+### E2E test coverage
+
+The suite in `frontend/e2e/` covers:
+
+| Spec | User journey |
+|------|--------------|
+| `wallet.spec.ts` | Wallet connect modal opens, lists wallets, and connects |
+| `proposals.spec.ts` | Proposal list loads from the local node and renders cards |
+| `vote.spec.ts` | Vote submission flow — select a proposal, cast a vote, see the result |
+
+### CI E2E job
+
+The CI pipeline (`.github/workflows/ci.yml`) includes a dedicated `frontend-e2e` job that:
+
+1. Checks out the repository and sets up Node 20.
+2. Installs frontend dependencies with `npm ci`.
+3. Installs the Playwright browser binaries with `npx playwright install --with-deps chromium`.
+4. Starts the local Stellar node with `docker compose up -d stellar` and waits for it to become healthy.
+5. Runs `npm run test:e2e` in `frontend/`.
+6. Uploads the Playwright HTML report and traces as artifacts (even on failure) for debugging.
+7. Tears down the Docker Compose services with `docker compose down`.
+
 ---
 
 ## Setup
@@ -172,7 +278,7 @@ expect(title).toBeInTheDocument();
 
 ## CI Expectations
 
-The CI pipeline (`.github/workflows/ci.yml`) currently runs Rust contract tests. Frontend tests are not yet wired into CI but should be added as a separate job:
+The CI pipeline (`.github/workflows/ci.yml`) runs Rust contract tests, frontend unit tests, and the Playwright E2E suite. The frontend unit test job looks like:
 
 ```yaml
 frontend-test:

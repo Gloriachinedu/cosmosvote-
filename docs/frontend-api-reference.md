@@ -286,3 +286,95 @@ export interface NetworkConfig {
   tokenContractId: string;
 }
 ```
+
+---
+
+## Contract Testing
+
+The helpers in `api.ts` assume specific response shapes from the Soroban contracts. To catch silent runtime failures when a backend field is renamed or its type changes, the frontend includes **contract tests** that validate every `api.ts` call site against a declared schema.
+
+### Schema definitions
+
+Schemas live in `frontend/src/contracts/schemas.ts` and describe the expected decoded shape of each contract method response. They are written with [Zod](https://zod.dev/) and mirror the TypeScript interfaces in `types.ts`:
+
+```ts
+// frontend/src/contracts/schemas.ts
+export const ProposalSchema = z.object({
+  id: z.bigint(),
+  proposer: z.string(),
+  title: z.string(),
+  description: z.string(),
+  votes_yes: z.bigint(),
+  votes_no: z.bigint(),
+  votes_abstain: z.bigint(),
+  quorum: z.bigint(),
+  start_time: z.bigint(),
+  end_time: z.bigint(),
+  state: z.enum(['Active', 'Passed', 'Rejected', 'Executed', 'Cancelled']),
+});
+
+export const VoteRecordSchema = z.object({
+  vote: z.enum(['Yes', 'No', 'Abstain']),
+  weight: z.bigint(),
+});
+
+export const ProposalCountSchema = z.bigint();
+export const HasVotedSchema = z.boolean();
+export const TokenBalanceSchema = z.bigint();
+export const TokenDecimalsSchema = z.number().int().nonnegative();
+```
+
+Each schema is the single source of truth for the wire contract. If a backend field is renamed (e.g. `votes_yes` → `yes_votes`) or changes type (e.g. `bigint` → `number`), the schema must be updated deliberately — the tests will fail otherwise.
+
+### Mock-based contract tests
+
+Tests live in `frontend/src/__tests__/api.contract.test.ts` and use [MSW](https://mswjs.io/) to intercept the Soroban RPC `simulateTransaction` request. Each test:
+
+1. Registers an MSW handler that returns a canned `simulateTransaction` response containing an XDR-encoded value for the method under test.
+2. Calls the corresponding `api.ts` helper.
+3. Asserts the returned value parses against the matching Zod schema (`Schema.parse(result)`), failing on any mismatch.
+
+Example:
+
+```ts
+it('fetchProposal returns a valid Proposal', async () => {
+  server.use(sorobanSimulateHandler('get_proposal', encodeProposal(fixtureProposal)));
+  const proposal = await fetchProposal(0);
+  expect(() => ProposalSchema.parse(proposal)).not.toThrow();
+});
+```
+
+Because the tests exercise the real `api.ts` code path (XDR decoding → native value → schema validation), a schema mismatch fails CI before deployment.
+
+### Covered call sites
+
+| `api.ts` helper | Contract method | Schema |
+|-----------------|-----------------|--------|
+| `fetchProposalCount` | `get_proposal_count` | `ProposalCountSchema` |
+| `fetchProposal` | `get_proposal` | `ProposalSchema` |
+| `fetchAllProposals` | `get_proposal_count` + `get_proposal` | `ProposalCountSchema`, `ProposalSchema` |
+| `fetchHasVoted` | `has_voted` | `HasVotedSchema` |
+| `fetchVoteRecord` | `get_vote_record` | `VoteRecordSchema` (nullable) |
+| `fetchTokenBalance` | `balance` | `TokenBalanceSchema` |
+| `fetchTokenDecimals` | `decimals` | `TokenDecimalsSchema` |
+
+### Running the tests
+
+```bash
+cd frontend
+npm run test:contract
+```
+
+The `test:contract` script runs the contract test suite in isolation and is also invoked as part of the frontend CI pipeline (`npm test`). A schema mismatch fails the build and blocks deployment.
+
+### Updating schemas when backend shapes change
+
+When a contract method's response shape changes:
+
+1. Update the corresponding interface in `frontend/src/types.ts`.
+2. Update the matching Zod schema in `frontend/src/contracts/schemas.ts`.
+3. Update the fixture/encoder used by the MSW handler in `frontend/src/__tests__/api.contract.test.ts`.
+4. Update the relevant section of this document.
+5. Run `npm run test:contract` locally and confirm the suite passes.
+
+Do **not** loosen a schema (e.g. switching to `z.any()`) to make a failing test pass — fix the mismatch at the source so the contract stays enforced.
