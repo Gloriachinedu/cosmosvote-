@@ -10,6 +10,28 @@ import {
   resolveFaucetSecretKey,
   type FaucetConfig,
 } from '../src/faucet';
+import { timingSafeCompare } from '../src/secrets';
+
+describe('timingSafeCompare', () => {
+  it('returns true for equal strings', () => {
+    expect(timingSafeCompare('super-secret-token', 'super-secret-token')).toBe(true);
+  });
+
+  it('returns false for unequal strings of the same length', () => {
+    expect(timingSafeCompare('super-secret-token', 'super-secret-tokeN')).toBe(false);
+  });
+
+  it('returns false for unequal-length strings without throwing', () => {
+    expect(() => timingSafeCompare('short', 'much-longer-secret')).not.toThrow();
+    expect(timingSafeCompare('short', 'much-longer-secret')).toBe(false);
+  });
+
+  it('handles empty-string edge cases', () => {
+    expect(timingSafeCompare('', '')).toBe(true);
+    expect(timingSafeCompare('', 'non-empty')).toBe(false);
+    expect(timingSafeCompare('non-empty', '')).toBe(false);
+  });
+});
 
 describe('FaucetClaimStore', () => {
   let directory: string;
@@ -196,6 +218,33 @@ describe('faucet endpoint', () => {
 
     expect(response.status).toBe(403);
     expect(mint).not.toHaveBeenCalled();
+  });
+
+  it('applies required security headers to successful and error responses', async () => {
+    const assertSecurityHeaders = (response: Response) => {
+      const hsts = response.headers.get('strict-transport-security') ?? '';
+      expect(hsts).toContain('max-age=31536000');
+      expect(hsts).toContain('includeSubDomains');
+      expect(response.headers.get('x-frame-options')).toBe('DENY');
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(response.headers.get('referrer-policy')).toBe('strict-origin');
+    };
+
+    const success = await fetch(`${baseUrl}/api/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: config.allowedOrigin },
+      body: JSON.stringify({ address: Keypair.random().publicKey() }),
+    });
+    expect(success.status).toBe(200);
+    assertSecurityHeaders(success);
+
+    const error = await fetch(`${baseUrl}/api/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://attacker.example' },
+      body: JSON.stringify({ address: Keypair.random().publicKey() }),
+    });
+    expect(error.status).toBe(403);
+    assertSecurityHeaders(error);
   });
 
   it('handles 50 concurrent claims without SQLITE_BUSY errors', async () => {

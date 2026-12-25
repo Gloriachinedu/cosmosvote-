@@ -1,4 +1,10 @@
-import { RateLimiter, applyRateLimit, getClientIp } from '../src/rateLimiter';
+import {
+  RateLimiter,
+  applyRateLimit,
+  applySubscriptionRateLimit,
+  getClientIp,
+  createSubscriptionRateLimiter,
+} from '../src/rateLimiter';
 import type { IncomingMessage, ServerResponse } from 'http';
 
 function makeFakeReq(ip: string, forwarded?: string): Partial<IncomingMessage> {
@@ -109,48 +115,111 @@ describe('applyRateLimit', () => {
   });
 });
 
-describe('CSP report rate limiter', () => {
-  // Mirrors the limiter configuration used by the /csp-report endpoint.
-  const makeCspLimiter = () => new RateLimiter({ windowMs: 60_000, max: 5 });
+describe('subscription rate limiter', () => {
+  const originalEnv = process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
 
-  it('allows CSP report requests within the limit', () => {
-    const limiter = makeCspLimiter();
-    for (let i = 0; i < 5; i++) {
-      expect(limiter.check('203.0.113.10').allowed).toBe(true);
+  afterEach(() => {
+    if (originalEnv === undefined) {
+      delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+    } else {
+      process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR = originalEnv;
+    }
+    jest.useRealTimers();
+  });
+
+  it('allows up to 10 requests per IP per hour by default', () => {
+    delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+    const limiter = createSubscriptionRateLimiter();
+    for (let i = 0; i < 10; i++) {
+      expect(limiter.check('3.3.3.3').allowed).toBe(true);
     }
   });
 
-  it('blocks excess CSP report requests and returns retryAfterSecs > 0', () => {
-    const limiter = makeCspLimiter();
-    for (let i = 0; i < 5; i++) {
-      limiter.check('203.0.113.11');
+  it('rejects the 11th request with allowed=false and retryAfterSecs > 0', () => {
+    delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+    const limiter = createSubscriptionRateLimiter();
+    for (let i = 0; i < 10; i++) {
+      limiter.check('4.4.4.4');
     }
-    const result = limiter.check('203.0.113.11');
+    const result = limiter.check('4.4.4.4');
     expect(result.allowed).toBe(false);
     expect(result.retryAfterSecs).toBeGreaterThan(0);
   });
 
-  it('tracks CSP report requests independently per IP', () => {
-    const limiter = makeCspLimiter();
-    for (let i = 0; i < 5; i++) {
-      limiter.check('203.0.113.20');
+  it('tracks different IPs independently', () => {
+    delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+    const limiter = createSubscriptionRateLimiter();
+    for (let i = 0; i < 10; i++) {
+      expect(limiter.check('6.6.6.6').allowed).toBe(true);
     }
-    // First IP is now blocked
-    expect(limiter.check('203.0.113.20').allowed).toBe(false);
-    // A different IP still has its full quota
-    expect(limiter.check('203.0.113.21').allowed).toBe(true);
+    expect(limiter.check('6.6.6.6').allowed).toBe(false);
+    expect(limiter.check('7.7.7.7').allowed).toBe(true);
   });
 
-  it('sends 429 via applyRateLimit when CSP report quota is exceeded', () => {
-    const limiter = makeCspLimiter();
-    const req = makeFakeReq('203.0.113.30') as IncomingMessage;
-    for (let i = 0; i < 5; i++) {
-      limiter.check('203.0.113.30');
+  it('resets the count after the one-hour window', () => {
+    jest.useFakeTimers();
+    delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+    const limiter = createSubscriptionRateLimiter();
+    for (let i = 0; i < 10; i++) {
+      limiter.check('8.8.8.8');
+    }
+    expect(limiter.check('8.8.8.8').allowed).toBe(false);
+    jest.advanceTimersByTime(60 * 60 * 1000 + 1);
+    expect(limiter.check('8.8.8.8').allowed).toBe(true);
+  });
+
+  it('is configurable via SUBSCRIPTION_RATE_LIMIT_PER_HOUR env var', () => {
+    process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR = '2';
+    const limiter = createSubscriptionRateLimiter();
+    expect(limiter.check('11.11.11.11').allowed).toBe(true);
+    expect(limiter.check('11.11.11.11').allowed).toBe(true);
+    expect(limiter.check('11.11.11.11').allowed).toBe(false);
+  });
+
+  it('is configurable via constructor option', () => {
+    const limiter = new RateLimiter({ windowMs: 60 * 60 * 1000, max: 3 });
+    expect(limiter.check('12.12.12.12').allowed).toBe(true);
+    expect(limiter.check('12.12.12.12').allowed).toBe(true);
+    expect(limiter.check('12.12.12.12').allowed).toBe(true);
+    expect(limiter.check('12.12.12.12').allowed).toBe(false);
+  });
+});
+
+describe('applySubscriptionRateLimit', () => {
+  const originalEnv = process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+
+  afterEach(() => {
+    if (originalEnv === undefined) {
+      delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+    } else {
+      process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR = originalEnv;
+    }
+  });
+
+  it('returns false and sends no response when within the limit', () => {
+    delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+    const limiter = createSubscriptionRateLimiter();
+    const fake = makeFakeRes();
+    const req = makeFakeReq('13.13.13.13') as IncomingMessage;
+    const handled = applySubscriptionRateLimit(limiter, req, fake.res as ServerResponse);
+    expect(handled).toBe(false);
+    expect(fake.statusCode).toBeNull();
+  });
+
+  it('returns true with status 429 and positive Retry-After when limit exceeded', () => {
+    delete process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR;
+    const limiter = createSubscriptionRateLimiter();
+    const req = makeFakeReq('14.14.14.14') as IncomingMessage;
+    for (let i = 0; i < 10; i++) {
+      limiter.check('14.14.14.14');
     }
     const fake = makeFakeRes();
-    const handled = applyRateLimit(limiter, req, fake.res as ServerResponse);
+    const handled = applySubscriptionRateLimit(limiter, req, fake.res as ServerResponse);
     expect(handled).toBe(true);
     expect(fake.statusCode).toBe(429);
+    expect(fake.headers['Retry-After']).toBeDefined();
     expect(Number(fake.headers['Retry-After'])).toBeGreaterThan(0);
+    const body = JSON.parse(fake.body) as { error: string; retryAfter: number };
+    expect(body.error).toBe('Too Many Requests');
   });
 });

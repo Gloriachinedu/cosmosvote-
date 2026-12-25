@@ -359,7 +359,8 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
 
   // Submit a vote via the connected wallet. Signs and broadcasts a real Soroban transaction.
   async function handleVote(voteInput: VoteInput) {
-    if (!canVote || !walletAddress) return;
+    // Guard against duplicate submissions while a vote is already in flight.
+    if (isVoting || !canVote || !walletAddress) return;
     setIsVoting(true);
     setVoteError(null);
     setVoteConfirmation(null);
@@ -379,11 +380,24 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
       // Refresh the header token balance so it reflects the post-vote state.
       void refreshBalance();
     } catch (e) {
-      setVoteError(
-        t('proposalDetail.voteFailed', {
-          error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
-        }),
-      );
+      // Wallet rejection (user cancelled signing) or any other signing failure.
+      const isRejection =
+        e instanceof Error &&
+        (e.name === 'UserRejectedError' ||
+          /user rejected|rejected by user|cancelled|canceled/i.test(e.message));
+      if (isRejection) {
+        setVoteError(
+          t('proposalDetail.voteRejected', {
+            error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
+          }),
+        );
+      } else {
+        setVoteError(
+          t('proposalDetail.voteFailed', {
+            error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
+          }),
+        );
+      }
     } finally {
       setIsVoting(false);
     }

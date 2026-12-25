@@ -4,6 +4,13 @@ import { ProposalDetail } from '../components/ProposalDetail';
 import { useProposalStore } from '../store/proposalStore';
 import type { Proposal } from '../types';
 
+class UserRejectedError extends Error {
+  constructor(message = 'User rejected the request') {
+    super(message);
+    this.name = 'UserRejectedError';
+  }
+}
+
 const mockCastVote = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('../api', () => ({
@@ -59,6 +66,32 @@ describe('ProposalDetail', () => {
   it('shows vote status check when wallet connected', () => {
     render(<ProposalDetail proposal={mockProposal} decimals={0} walletAddress="GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN" onClose={vi.fn()} />);
     expect(screen.getByText('Checking vote status...')).toBeInTheDocument();
+  });
+
+  describe('wallet rejection', () => {
+    const wallet = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN';
+
+    it('shows an error, resets isVoting, and does not retry when the wallet rejects signing', async () => {
+      mockCastVote.mockRejectedValueOnce(new UserRejectedError());
+
+      render(<ProposalDetail proposal={mockProposal} decimals={0} walletAddress={wallet} onClose={vi.fn()} />);
+
+      const voteButton = screen.getByRole('button', { name: /vote/i });
+      fireEvent.click(voteButton);
+
+      await waitFor(() => {
+        expect(screen.getByText(/user rejected/i)).toBeInTheDocument();
+      });
+
+      expect(mockCastVote).toHaveBeenCalledTimes(1);
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /vote/i })).toBeEnabled();
+      });
+
+      expect(useProposalStore.getState().isVoting).toBe(false);
+      expect(mockCastVote).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('multi-choice proposals', () => {
