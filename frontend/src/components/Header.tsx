@@ -9,6 +9,7 @@
  *  ✓ Menu closes when the user clicks outside or presses Escape
  */
 import { useEffect, useRef, useState } from 'react';
+import { checkRpcReachability } from '../api';
 import { ACTIVE_NETWORK } from '../config';
 import { useI18n } from '../i18n/I18nContext';
 import { useWalletStore } from '../store/walletStore';
@@ -90,6 +91,39 @@ export function Header({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [confirmDisconnectOpen]);
 
+  // Poll RPC reachability every 30 s (issue #588)
+  useEffect(() => {
+    let cancelled = false;
+
+    const poll = async () => {
+      let connected = false;
+      try {
+        connected = await checkRpcReachability();
+      } catch {
+        connected = false;
+      }
+      if (cancelled) return;
+
+      const prev = prevRpcConnectedRef.current;
+      if (!connected && (prev === true || prev === null)) {
+        // New disconnect transition – re-show the banner
+        setBannerDismissed(false);
+      }
+      prevRpcConnectedRef.current = connected;
+      setRpcConnected(connected);
+    };
+
+    void poll();
+    const intervalId = window.setInterval(() => {
+      void poll();
+    }, 30000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, []);
+
   // Close menu on Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -130,6 +164,21 @@ export function Header({
 
   return (
     <header className={styles.header} role="banner">
+      {/* ── RPC disconnect banner (issue #588) ── */}
+      {rpcConnected === false && !bannerDismissed && (
+        <div className={styles.rpcBanner} role="alert">
+          <span>RPC connection lost. Data may be stale.</span>
+          <button
+            type="button"
+            className={styles.rpcBannerDismiss}
+            aria-label="Dismiss"
+            onClick={() => setBannerDismissed(true)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* ── Brand ── */}
       <div className={styles.brand}>
         <h1 className={styles.title}>
@@ -165,6 +214,32 @@ export function Header({
 
       {/* ── Right-side controls (theme toggle + wallet) ── */}
       <div className={styles.controls}>
+        {/* RPC connection status indicator (issue #588) */}
+        <span
+          role="status"
+          aria-label={
+            rpcConnected === null
+              ? 'RPC status unknown'
+              : rpcConnected
+                ? 'RPC connected'
+                : 'RPC disconnected'
+          }
+          title={
+            rpcConnected === null
+              ? 'RPC status unknown'
+              : rpcConnected
+                ? 'RPC connected'
+                : 'RPC disconnected'
+          }
+          className={`${styles.rpcStatusDot} ${
+            rpcConnected === null
+              ? styles.rpcStatusUnknown
+              : rpcConnected
+                ? styles.rpcStatusConnected
+                : styles.rpcStatusDisconnected
+          }`}
+        />
+
         {/* Theme toggle */}
         <button
           onClick={onToggleTheme}

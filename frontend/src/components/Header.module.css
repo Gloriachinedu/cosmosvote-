@@ -75,6 +75,65 @@
   flex-shrink: 0;
 }
 
+/* ── RPC connection status indicator ── */
+.statusDot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.15);
+}
+
+.statusDotConnected {
+  background: #22c55e;
+}
+
+.statusDotDisconnected {
+  background: #ef4444;
+}
+
+/* ── RPC disconnect banner ── */
+.rpcBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 0.75rem);
+  width: 100%;
+  box-sizing: border-box;
+  background: #7f1d1d;
+  color: #fff;
+  padding: var(--space-2, 0.5rem) var(--space-8, 2rem);
+  font-size: var(--font-size-base, 0.875rem);
+  line-height: 1.4;
+}
+
+.rpcBannerText {
+  flex: 1;
+  min-width: 0;
+}
+
+.rpcBannerDismiss {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: var(--radius-sm, 4px);
+  color: #fff;
+  cursor: pointer;
+  font-size: 0.85rem;
+  line-height: 1;
+  padding: 0.2rem 0.5rem;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.rpcBannerDismiss:hover,
+.rpcBannerDismiss:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.75);
+  outline: none;
+}
+=======
+
 /* Generic icon button (theme toggle, etc.) */
 .iconBtn {
   background: none;
@@ -368,6 +427,11 @@
   .controls {
     gap: var(--space-2, 0.5rem);
   }
+
+  .rpcBanner {
+    padding: var(--space-2, 0.5rem) var(--space-4, 1rem);
+    font-size: var(--font-size-sm, 0.75rem);
+  }
 }
 
 /* ── Mobile: ≤480px ── */
@@ -387,6 +451,11 @@
   .connectBtn {
     display: none;   /* button moves into mobile menu on very small screens */
   }
+
+  .rpcBanner {
+    padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+    flex-wrap: wrap;
+  }
 }
 
 /* ── Smallest: ≤320px ── */
@@ -403,5 +472,10 @@
   .hamburger {
     width: 36px;
     height: 32px;
+  }
+
+  .rpcBanner {
+    padding: var(--space-2, 0.5rem);
+    font-size: 0.7rem;
   }
 }
