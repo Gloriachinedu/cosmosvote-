@@ -13,6 +13,8 @@ A: Yes. The governance contract accepts any SEP-41-compatible token address at i
 
 ## Proposals
 
+> **New to governance?** If you are a DAO member or token holder looking for a plain-language walkthrough of how proposals, voting power, quorum, and execution work, start with the [Governance Model Explainer](governance-explainer.md). It has no code and includes diagrams.
+
 **Q: Who can create a proposal?**
 A: Any address with a token balance >= `min_proposal_balance` (0 = anyone).
 
