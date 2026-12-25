@@ -62,6 +62,7 @@ let weight = token.get_delegated_weight(&bob, &delegators);
 
 - **Delegators cannot vote directly.** If `voter` has an active delegation, `cast_vote` returns `NoVotingPower`.
 - **Delegates vote with their own balance.** The governance contract calls `get_delegated_weight(voter, [])` (empty delegator list), so the weight equals the voter's own balance. To include delegated weight, an off-chain caller can supply the delegator list.
+- **Vote weight is snapshot-based.** Balances are read as of the proposal's `snapshot_ledger` (captured at proposal creation), not as live balances at vote time. Transfers made after the snapshot do not change any voter's or delegator's weight for that proposal.
 - **Undelegating restores voting power** immediately for future proposals.
 
 ---
@@ -177,6 +178,65 @@ No check is performed on whether the delegate address has ever interacted with t
 
 If Alice delegated before a proposal was created, she cannot vote on that proposal even after undelegating, because `cast_vote` reads the delegation state **at vote time**. Undelegating restores voting power only for future votes.
 
+### Token transfers during an active delegation
+
+Vote weight is **not** a live balance read. It is computed from the balance
+**snapshot taken at proposal creation** (`snapshot_ledger`). Consequently,
+transferring tokens after delegating — but before the delegate votes — does
+**not** change the delegate's vote weight for that proposal.
+
+- The snapshot is captured per proposal, at the ledger recorded in
+  `proposal.snapshot_ledger`.
+- `get_delegated_weight` (and the governance contract's weight calculation)
+  resolves each address's balance **as of that snapshot**, not the current
+  ledger balance.
+- Transfers that happen after `snapshot_ledger` affect only proposals created
+  **after** the transfer (i.e. with a later snapshot), never the in-flight one.
+- This applies equally to the voter's own balance and to any delegator's
+  balance supplied in the delegator list.
+
+#### Worked Example — Alice delegates, then transfers half her tokens
+
+```
+Initial state (at proposal creation, snapshot_ledger = L):
+  Alice: 10,000,000 VOTE, no active delegation
+  Bob:    5,000,000 VOTE
+  Carol:  0 VOTE
+
+Step 1: Alice delegates to Bob.
+  token.delegate(&alice, &bob)   → Ok(())
+  get_delegation(&alice)         → Some(bob)
+
+Step 2: A proposal is created. Its snapshot is taken at ledger L.
+  Snapshot balances: Alice = 10,000,000, Bob = 5,000,000, Carol = 0
+
+Step 3: Alice transfers half her tokens to Carol (after the snapshot).
+  token.transfer(&alice, &carol, 5_000_000)   → Ok(())
+  Live balances now: Alice = 5,000,000, Bob = 5,000,000, Carol = 5,000,000
+
+Step 4: Bob votes Yes on the proposal.
+  governance.cast_vote(&bob, proposal_id, Vote::Yes)
+  → Bob's on-chain weight = 5,000,000
+    (own balance at snapshot_ledger L; delegator list is [])
+
+  Off-chain full delegated weight for the same proposal:
+  token.get_delegated_weight(&bob, vec![alice])   // resolved at snapshot L
+  → 5,000,000 + 10,000,000 = 15,000,000
+    (Alice's snapshot balance of 10,000,000, NOT her post-transfer 5,000,000)
+
+Step 5: A new proposal is created (snapshot_ledger = L2 > transfer ledger).
+  Snapshot balances: Alice = 5,000,000, Bob = 5,000,000, Carol = 5,000,000
+  Off-chain full delegated weight:
+  token.get_delegated_weight(&bob, vec![alice])   // resolved at snapshot L2
+  → 5,000,000 + 5,000,000 = 10,000,000
+```
+
+**Summary of behaviour:** vote weight is **snapshot-based**, not live-balance
+based. Alice's transfer to Carol does not retroactively reduce Bob's weight on
+the proposal whose snapshot predates the transfer; it only affects proposals
+snapshotted after the transfer. Carol's new 5,000,000 tokens likewise count
+only for proposals created after the transfer.
+
 ---
 
 ## Cycle Detection
@@ -211,9 +271,10 @@ don't supply circular inputs to `get_delegated_weight`.
 | Attribute | Non-delegated voter | Delegated voter | Delegate (recipient of delegation) |
 |-----------|--------------------|-----------------|------------------------------------|
 | Can vote directly? | ✅ Yes | ❌ No (`NoVotingPower`) | ✅ Yes |
-| Voting weight (on-chain) | Own balance | — (cannot vote) | Own balance (delegator list = []) |
-| Voting weight (off-chain, full list) | Own balance | — (cannot vote) | Own + all delegators' balances |
+| Voting weight (on-chain) | Own balance at `snapshot_ledger` | — (cannot vote) | Own balance at `snapshot_ledger` (delegator list = []) |
+| Voting weight (off-chain, full list) | Own balance at `snapshot_ledger` | — (cannot vote) | Own + all delegators' balances, each at `snapshot_ledger` |
 | Tokens transferred? | No | No | No |
+| Effect of transferring tokens after delegation | n/a | n/a | No change to weight for proposals snapshotted before the transfer; affects only later proposals |
 | Can hold tokens? | Yes | Yes | Yes |
 | Can create proposals? | Yes (if balance ≥ min) | Yes (if balance ≥ min) | Yes (if balance ≥ min) |
 | Effect of undelegating | — | Restores direct voting power immediately | Delegation record removed; no effect on delegate's own balance |

@@ -19,6 +19,9 @@ import { exportVotesToCsv } from '../utils/csvExport';
 import styles from './MyVotes.module.css';
 import skeletonStyles from './ProposalSkeleton.module.css';
 
+/** Maximum number of vote rows rendered per page before pagination activates. */
+export const MY_VOTES_PAGE_SIZE = 50;
+
 interface MyVotesProps {
   /** All proposals fetched from the chain. */
   proposals: Proposal[];
@@ -71,6 +74,7 @@ function MyVotesSkeleton() {
 
 export function MyVotes({ proposals, votedMap, decimals, loading, walletAddress }: MyVotesProps) {
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('All');
+  const [page, setPage] = useState(1);
 
   // Build the list of voted proposals with their VoteRecord attached
   const votedProposals = proposals
@@ -124,7 +128,7 @@ export function MyVotes({ proposals, votedMap, decimals, loading, walletAddress 
             <button
               key={f}
               className={`${styles.filterBtn} ${outcomeFilter === f ? styles.filterBtnActive : ''}`}
-              onClick={() => setOutcomeFilter(f)}
+              onClick={() => handleFilterChange(f)}
               aria-pressed={outcomeFilter === f}
             >
               {f}
@@ -155,7 +159,7 @@ export function MyVotes({ proposals, votedMap, decimals, loading, walletAddress 
       {/* Vote rows */}
       {!loading && filtered.length > 0 && (
         <ul className={styles.list} aria-label="Voted proposals">
-          {filtered.map(({ proposal: p, record }) => (
+          {visibleRows.map(({ proposal: p, record }) => (
             <li key={String(p.id)} className={styles.row}>
               {/* Title + ID */}
               <div className={styles.titleCell}>
@@ -187,10 +191,37 @@ export function MyVotes({ proposals, votedMap, decimals, loading, walletAddress 
         </ul>
       )}
 
+      {/* Pagination controls — shown only when the threshold is exceeded */}
+      {!loading && isPaginated && (
+        <nav className={styles.pagination} aria-label="Vote history pagination">
+          <button
+            type="button"
+            className={styles.pageBtn}
+            onClick={() => setPage(p => Math.max(1, p - 1))}
+            disabled={currentPage <= 1}
+            aria-label="Previous page"
+          >
+            ‹ Prev
+          </button>
+          <span className={styles.pageInfo} aria-live="polite">
+            Page {currentPage} of {totalPages}
+          </span>
+          <button
+            type="button"
+            className={styles.pageBtn}
+            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+            disabled={currentPage >= totalPages}
+            aria-label="Next page"
+          >
+            Next ›
+          </button>
+        </nav>
+      )}
+
       {/* Total count */}
       {!loading && votedProposals.length > 0 && (
         <p className={styles.totalCount}>
-          Showing {filtered.length} of {votedProposals.length} vote{votedProposals.length !== 1 ? 's' : ''}
+          Showing {visibleRows.length} of {votedProposals.length} vote{votedProposals.length !== 1 ? 's' : ''}
         </p>
       )}
     </section>
