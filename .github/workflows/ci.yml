@@ -555,6 +555,14 @@ jobs:
         run: cargo install cargo-tarpaulin --locked
       - name: Generate coverage report
         run: cargo tarpaulin --out Xml --output-dir coverage/ --features testutils --exclude-files "*/test*" --fail-under 80
+      - name: Upload coverage report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-coverage-report
+          path: coverage/cobertura.xml
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
@@ -610,7 +618,34 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Run coverage (fail below threshold)
-        run: npm run coverage
+        # Thresholds (70%) are enforced via vitest.config.ts; violations fail the job.
+        run: npm run test:coverage
+      - name: Upload frontend coverage report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-coverage-report
+          path: frontend/coverage
+          if-no-files-found: warn
+          retention-days: 7
+
+  openapi-validate:
+    name: OpenAPI Spec Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Validate OpenAPI 3.1 spec
+        run: |
+          set -euo pipefail
+          SPEC="docs/api/backend-openapi.yaml"
+          if [ ! -f "$SPEC" ]; then
+            echo "Error: $SPEC not found"
+            exit 1
+          fi
+          npx --yes @redocly/cli@latest lint "$SPEC"
 
   # Issue #505: contract tests between frontend api.ts and backend endpoints.
   # Schema mismatches fail CI before deployment.
