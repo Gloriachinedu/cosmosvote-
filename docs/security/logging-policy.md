@@ -204,6 +204,48 @@ monitored without exposing raw addresses.
 
 ---
 
+## Backend Secret Redaction (`logger.ts`)
+
+The faucet backend uses `pino` for structured logging.  Because `Keypair`
+objects and environment variables holding secret keys can be accidentally
+spread into a log call, `logger.ts` configures pino's `redact` option as a
+defence-in-depth measure.
+
+### Redacted Fields
+
+The following paths are redacted at every log level:
+
+| Path | Description |
+|---|---|
+| `secretKey` | Stellar secret key (raw or base64) |
+| `mnemonic` | BIP-39 mnemonic phrase |
+| `privateKey` | Generic private key field |
+| `FAUCET_SECRET_KEY` | Faucet signing key from the environment |
+| `*.secretKey`, `*.mnemonic`, `*.privateKey`, `*.FAUCET_SECRET_KEY` | Nested variants on any object in the log context |
+| `*.keypair.secretKey`, `*.keypair.mnemonic` | Secret material nested under a `Keypair`-like object |
+
+### Censor Value
+
+Redacted paths are replaced with the fixed string `[Redacted]`.  The censor
+value is intentionally constant so that log consumers can detect and alert on
+redaction events without leaking key length or format.
+
+### Policy
+
+- Redaction is a **safety net, not a licence**.  Secret material (keypairs,
+  mnemonics, `FAUCET_SECRET_KEY`, derived signing keys) **must never** be
+  spread into a log context, even with redaction enabled.  Redaction only
+  covers the exact paths listed above; a secret placed under an unexpected
+  field name (e.g. `ctx.credentials.value`) would still be logged.
+- Log only derived, non-reversible identifiers (e.g. public keys or
+  `walletHash`) when a reference to a key is required.
+- New secret-bearing fields **must** be added to the redaction list in
+  `logger.ts` and to the table above in the same change.
+- Unit tests in `logger.test.ts` assert that each redacted field renders as
+  `[Redacted]` in serialized log output.
+
+---
+
 ## Log Sink Guidance
 =======
 

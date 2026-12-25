@@ -116,6 +116,37 @@
 .balance {
   font-size: var(--font-size-sm, 0.75rem);
   color: var(--color-blue-light, #38bdf8);
+  white-space: nowrap;
+}
+
+.balanceSkeleton {
+  display: inline-block;
+  width: 72px;
+  height: 0.75rem;
+  border-radius: var(--radius-sm, 4px);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.12) 25%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0.12) 75%
+  );
+  background-size: 200% 100%;
+  animation: balanceShimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes balanceShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .balanceSkeleton {
+    animation: none;
+  }
 }
 
 .disconnectBtn {
@@ -249,6 +280,20 @@
 .mobileAddress {
   font-size: var(--font-size-sm, 0.75rem);
   color: var(--color-text-light, #94a3b8);
+}
+
+.mobileWalletRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 0.5rem);
+  flex-wrap: wrap;
+}
+
+.mobileBalance {
+  font-size: var(--font-size-sm, 0.75rem);
+  color: var(--color-blue-light, #38bdf8);
+  white-space: nowrap;
 }
 
 /* ══════════════════════════════════════

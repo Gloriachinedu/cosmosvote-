@@ -34,6 +34,49 @@ import crypto from 'crypto';
 import type { Plugin } from 'vite';
 
 /**
+ * Issue #524: CSP violation reporting.
+ *
+ * The production Content-Security-Policy must include a `report-to` directive
+ * (with a `report-uri` fallback for older browsers) pointing at the backend
+ * `/csp-report` endpoint so violations are visible to operators.
+ */
+export const CSP_REPORT_ENDPOINT = '/csp-report';
+export const CSP_REPORT_GROUP = 'csp-endpoint';
+
+/** The report-to / report-uri directives appended to the CSP policy. */
+export const CSP_REPORT_DIRECTIVES =
+  `report-to ${CSP_REPORT_GROUP}; report-uri ${CSP_REPORT_ENDPOINT}`;
+
+/**
+ * Value for the `Report-To` response header that defines the reporting group
+ * referenced by the `report-to` CSP directive. The server (CloudFront /
+ * Lambda@Edge) must echo this header alongside the CSP header.
+ */
+export const CSP_REPORT_TO_HEADER = JSON.stringify({
+  group: CSP_REPORT_GROUP,
+  max_age: 10886400,
+  endpoints: [{ url: CSP_REPORT_ENDPOINT }],
+  include_subdomains: true,
+});
+
+/**
+ * Build the full production Content-Security-Policy string for a given nonce,
+ * including the reporting directives. Exported so the edge/server layer and
+ * tests can assemble the exact same policy the build expects.
+ */
+export function buildCspPolicy(nonce: string): string {
+  return [
+    `default-src 'self'`,
+    `script-src 'self' 'nonce-${nonce}'`,
+    `style-src 'self' 'nonce-${nonce}'`,
+    `object-src 'none'`,
+    `base-uri 'self'`,
+    `frame-ancestors 'none'`,
+    CSP_REPORT_DIRECTIVES,
+  ].join('; ');
+}
+
+/**
  * Runtime snippet (as a string) that patches DOM APIs so any dynamically
  * created <style> element receives the CSP nonce. It is injected as an
  * inline <script> in the HTML head (which itself gets the nonce applied by
@@ -151,6 +194,17 @@ export function cspNoncePlugin(): Plugin {
         `  <meta name="csp-nonce" content="${nonce}">\n  </head>`,
         `  <meta name="csp-nonce" content="${nonce}">\n` +
           `  <script nonce="${nonce}">${CSP_STYLE_NONCE_RUNTIME}</script>\n  </head>`,
+      );
+
+      // 5. Issue #524: emit the CSP policy (including report-to / report-uri)
+      //    and the matching Report-To group configuration as meta tags so the
+      //    edge/server layer can echo them as response headers. The policy is
+      //    also exposed on the meta tag for the server to read.
+      result = result.replace(
+        `  <script nonce="${nonce}">${CSP_STYLE_NONCE_RUNTIME}</script>\n  </head>`,
+        `  <script nonce="${nonce}">${CSP_STYLE_NONCE_RUNTIME}</script>\n` +
+          `  <meta http-equiv="Content-Security-Policy" content="${buildCspPolicy(nonce)}">\n` +
+          `  <meta http-equiv="Report-To" content='${CSP_REPORT_TO_HEADER}'>\n  </head>`,
       );
 
       return result;

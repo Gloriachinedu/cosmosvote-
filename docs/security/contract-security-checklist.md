@@ -57,11 +57,21 @@ codebase or Soroban documentation where applicable.
 
 ### Reentrancy
 
-- [ ] Cross-contract calls (token `balance`, `total_supply`) are read-only
-      and do not modify governance state.
+- [ ] Cross-contract calls (token `balance`, `total_supply`, treasury
+      `disburse`) are read-only or idempotent and do not modify governance
+      state.
+- [ ] All governance state changes (proposal status, execution flags,
+      tallies) are written **before** any cross-contract call, so a
+      re-entrant callback observes consistent state.
 - [ ] No state is written after a cross-contract call that could be
       re-entered (Soroban's single-threaded execution model prevents
       classical reentrancy, but ordering is still reviewed).
+- [ ] Tests exist that simulate a malicious token/treasury contract
+      attempting callback re-entry into `execute()`, `cast_vote()`, and
+      `finalise()`; each must fail or be a no-op.
+- [ ] Review findings for governance and treasury cross-contract call
+      sites are recorded in
+      [`docs/security/reentrancy-review.md`](./reentrancy-review.md).
 
 ### Admin Access Controls
 
@@ -154,7 +164,7 @@ codebase or Soroban documentation where applicable.
 
 | Area | Risk | Mitigation | Status |
 |---|---|---|---|
-| Reentrancy | Low (Soroban single-threaded) | State written before cross-contract calls | ✅ Mitigated |
+| Reentrancy (cross-contract callbacks) | Low (Soroban single-threaded; no async callbacks) | State written before cross-contract calls; re-entry tests with malicious token/treasury mocks; see [reentrancy review](./reentrancy-review.md) | ✅ Mitigated |
 | Integer overflow | Low | `checked_add` on all accumulation | ✅ Mitigated |
 | Admin key compromise | Medium | Multisig admin recommended | ⚠️ Config-dependent |
 | Flash-loan voting | Low | Balance read at vote time; loan repaid before tx ends | ✅ Mitigated |
@@ -173,4 +183,5 @@ codebase or Soroban documentation where applicable.
 - [CosmosVote Threat Model](./threat-model.md)
 - [CosmosVote Audit Scope](./audit-scope.md)
 - [CosmosVote Known Issues](./known-issues.md)
+- [CosmosVote Reentrancy Review](./reentrancy-review.md)
 - [Admin Multisig Pattern](../admin-multisig-pattern.md)

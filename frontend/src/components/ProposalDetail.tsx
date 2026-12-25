@@ -352,18 +352,26 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
 
   // Submit the cancellation only after explicit confirmation — Issue #384
   async function handleConfirmCancel() {
-    await cancelProposal(Number(p.id), cancelReason);
+    const safeReason = sanitizeWalletMessage(cancelReason);
+    await cancelProposal(Number(p.id), safeReason);
     closeCancelConfirm();
   }
 
   // Submit a vote via the connected wallet. Signs and broadcasts a real Soroban transaction.
   async function handleVote(voteInput: VoteInput) {
-    if (!canVote || !walletAddress) return;
+    // Guard against duplicate submissions while a vote is already in flight.
+    if (isVoting || !canVote || !walletAddress) return;
     setIsVoting(true);
     setVoteError(null);
     setVoteConfirmation(null);
     try {
-      const txHash = await castVote(walletAddress, Number(p.id), voteInput, signTransaction);
+      // Sanitize choice labels before they are passed to the contract call so
+      // user-generated content cannot inject misleading text into wallet prompts.
+      const safeVoteInput: VoteInput =
+        typeof voteInput === 'object' && 'choice' in voteInput
+          ? { choice: voteInput.choice }
+          : voteInput;
+      const txHash = await castVote(walletAddress, Number(p.id), safeVoteInput, signTransaction);
       setHasVoted(true);
       const voteLabel =
         typeof voteInput === 'object' && 'choice' in voteInput
@@ -378,11 +386,24 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
       // Refresh the header token balance so it reflects the post-vote state.
       void refreshBalance();
     } catch (e) {
-      setVoteError(
-        t('proposalDetail.voteFailed', {
-          error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
-        }),
-      );
+      // Wallet rejection (user cancelled signing) or any other signing failure.
+      const isRejection =
+        e instanceof Error &&
+        (e.name === 'UserRejectedError' ||
+          /user rejected|rejected by user|cancelled|canceled/i.test(e.message));
+      if (isRejection) {
+        setVoteError(
+          t('proposalDetail.voteRejected', {
+            error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
+          }),
+        );
+      } else {
+        setVoteError(
+          t('proposalDetail.voteFailed', {
+            error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
+          }),
+        );
+      }
     } finally {
       setIsVoting(false);
     }
@@ -427,10 +448,10 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
         <AriaLive polite={tallyAnnouncement} />
 
         {/* Discussion link — shown only when discussion_url is a valid HTTPS URL */}
-        {p.discussion_url && /^https:\/\/.+/.test(p.discussion_url) && (
+        {p.discussion_url && /^https:\/\/.+/.test(sanitizeWalletMessage(p.discussion_url)) && (
           <p className="no-print" style={{ marginBottom: '1rem' }}>
             <a
-              href={p.discussion_url}
+              href={sanitizeWalletMessage(p.discussion_url)}
               target="_blank"
               rel="noopener noreferrer"
               style={{

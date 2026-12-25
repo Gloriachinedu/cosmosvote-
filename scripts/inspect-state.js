@@ -96,6 +96,7 @@ function fetchConfig() {
   return {
     admin:               invokeView('admin'),
     votingToken:         invokeView('voting_token'),
+    healthy:             invokeView('ping'),
     paused:              invokeView('is_paused'),
     proposalCount:       invokeView('proposal_count'),
     activeProposalCount: invokeView('active_proposal_count'),

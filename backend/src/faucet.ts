@@ -355,6 +355,15 @@ export function createFaucetServer(
           if (!(releaseError instanceof FaucetDatabaseUnavailableError)) throw releaseError;
         }
       }
+      // Log only safe metadata: never include the secret key, Keypair, or env.
+      logger.warn({
+        event: 'faucet_claim',
+        outcome: 'mint_failed',
+        walletHash,
+        timestamp: new Date(now).toISOString(),
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+        claimConsumed: error instanceof FaucetMintError ? error.claimConsumed : false,
+      });
       sendProblem(response, request, {
         type: PROBLEM_TYPES.internal,
         title: 'Bad Gateway',
@@ -392,7 +401,12 @@ export function readFaucetConfig(env: NodeJS.ProcessEnv): FaucetConfig | null {
       throw new Error('invalid public key length');
     }
   } catch {
-    // Never include the secret value in the error message.
+    // Never include the secret value in the error message or logs.
+    logger.error({
+      event: 'faucet_config',
+      outcome: 'invalid_secret_key',
+      errorName: 'InvalidSecretKey',
+    });
     throw new Error('The configured faucet secret key is invalid.');
   }
   const tokenContractId = env.FAUCET_TOKEN_CONTRACT_ID!;
