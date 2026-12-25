@@ -15,6 +15,16 @@ Health check configuration and remediation guide for deployed CosmosVote service
 | Horizon RPC Connector | `https://<horizon-url>/` | GET | HTTP 200 + JSON |
 | Soroban RPC | `https://<rpc-url>/` | POST `getHealth` | `{"status":"healthy"}` |
 
+### Governance Contract
+
+Simulate the read-only `ping` function to check the contract itself:
+
+```bash
+stellar contract invoke --id "$GOVERNANCE_CONTRACT_ID" --source "$SOURCE_ACCOUNT" --network testnet -- ping
+```
+
+`true` means initialized and accepting calls, `false` means paused, and a `NotInitialized` (code 2) error means the contract was never initialized. `scripts/inspect-state.js` reports the same value as `healthy`.
+
 ### Version Endpoint
 
 `GET /version` returns the build metadata of the running notification service. It does not require authentication, so it can be used by deployment pipelines and monitoring to confirm which release is live.

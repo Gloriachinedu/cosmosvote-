@@ -7,7 +7,7 @@ all: build
 build:
 	cargo build --release --target wasm32-unknown-unknown
 
-## Run all unit and property-based tests
+## Run all unit and property-based tests (includes token prop_tests.rs invariants)
 test:
 	cargo test --all --features testutils
 
@@ -31,6 +31,7 @@ test-prop:
 test-integration:
 	cargo test -p cosmosvote-governance --test delegation_vote_weight_tests --features testutils
 	cargo test -p cosmosvote-governance --test notification_integration_tests
+	cargo test -p cosmosvote-governance --test proposal_cooldown_integration_tests --features testutils
 	cargo test -p cosmosvote-governance --test integration_tests --features testutils
 
 ## Format code
@@ -55,7 +56,7 @@ bench-update:
 	BENCH_UPDATE=1 cargo test -p cosmosvote-governance bench_ --features testutils -- --nocapture --test-threads=1
 
 ## Check compilation without building
-check:
+cargo-check:
 	cargo check --all-targets
 
 ## Generate documentation
@@ -102,9 +103,22 @@ load-test:
 		--out json=$(LOAD_TEST_RESULTS_DIR)/results.json \
 		$(LOAD_TEST_SCRIPT)
 
+## Run all local pre-commit validations (lint, fmt check, tests, TypeScript, env example).
+## This target is for local development; CI uses `make ci`.
+check:
+	$(MAKE) lint
+	$(MAKE) fmt-check
+	$(MAKE) test
+	@if [ -f frontend/tsconfig.json ]; then \
+		(cd frontend && npx tsc --noEmit); \
+	else \
+		echo "Skipping TypeScript check: frontend/tsconfig.json not found"; \
+	fi
+	@if [ -x scripts/check_env_example.sh ]; then \
+		scripts/check_env_example.sh; \
+	else \
+		bash scripts/check_env_example.sh; \
+	fi
+
 ## Run all checks (CI equivalent)
 ci: fmt-check lint test build
-
-## Run mutation testing (requires cargo-mutants)
-mutants:
-	cargo mutants --package cosmosvote-governance --features testutils --output mutants-out -- --features testutils

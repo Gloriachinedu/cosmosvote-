@@ -40,16 +40,62 @@ interface ProposalState {
   currentPage: number;
   /** Number of proposals displayed per page */
   pageSize: number;
-  /** Active client-side sort order for the proposal list */
-  sort: ProposalSort;
+  /** Layout mode for the proposal list */
+  viewMode: 'grid' | 'timeline';
+  /** Participation score (0-1) for the connected user, recomputed on proposal/vote changes */
+  participationScore: number;
 
   // Actions
+  /** Replace the proposal list (used by the frontend after an RPC fetch). */
+  setProposals: (proposals: Proposal[], decimals?: number) => void;
   loadProposals: () => Promise<void>;
   loadVotesForUser: (walletAddress: string) => Promise<void>;
   clearVotes: () => void;
   setPage: (page: number) => void;
-  setSort: (sort: ProposalSort) => void;
+  setViewMode: (mode: 'grid' | 'timeline') => void;
+  reconcileVotes: (proposals: Proposal[]) => void;
 }
+
+/** Returns proposals by the given proposer, most recent first (by start_time). */
+export const getProposalsByProposer = (
+  proposals: Proposal[],
+  address: string
+): Proposal[] => {
+  const target = address.trim().toLowerCase();
+  if (!target) return [];
+  return proposals
+    .filter((p) => String(p.proposer ?? '').trim().toLowerCase() === target)
+    .slice()
+    .sort((a, b) => {
+      const aTime = Number(a.start_time) || 0;
+      const bTime = Number(b.start_time) || 0;
+      return bTime - aTime;
+    });
+};
+
+/** Selector hook returning proposals for a proposer address, most recent first. */
+export const useProposalsByProposer = (address: string): Proposal[] =>
+  useProposalStore((state) => getProposalsByProposer(state.proposals, address));
+
+/**
+ * Computes the participation score: voted proposals / total proposals.
+ * Returns a value between 0 and 1.
+ */
+export const computeParticipationScore = (
+  proposals: Proposal[],
+  votedMap: Map<string, VoteRecord>
+): number => {
+  if (proposals.length === 0) return 0;
+  let voted = 0;
+  for (const p of proposals) {
+    if (votedMap.has(String(p.id))) voted += 1;
+  }
+  return voted / proposals.length;
+};
+
+/** Selector hook returning the participation score for the connected user. */
+export const useParticipationScore = (): number =>
+  useProposalStore((state) => state.participationScore);
 
 export const DEFAULT_PAGE_SIZE = 10;
 
@@ -161,7 +207,16 @@ export const useProposalStore = create<ProposalState>((set, get) => ({
   votedMap: new Map(),
   currentPage: 1,
   pageSize: DEFAULT_PAGE_SIZE,
-  sort: DEFAULT_SORT,
+  viewMode: 'grid',
+  participationScore: 0,
+
+  setProposals: (proposals, decimals) => {
+    set({
+      proposals,
+      decimals: decimals ?? get().decimals,
+      currentPage: 1,
+    });
+  },
 
   loadProposals: async () => {
     set({ loading: true, error: null, progress: null });
@@ -170,7 +225,13 @@ export const useProposalStore = create<ProposalState>((set, get) => ({
         fetchAllProposals((loaded, total) => set({ progress: { loaded, total } })),
         fetchTokenDecimals(),
       ]);
-      set({ proposals, decimals, loading: false, progress: null });
+      set({
+        proposals,
+        decimals,
+        loading: false,
+        progress: null,
+        participationScore: computeParticipationScore(proposals, get().votedMap),
+      });
       // Reconcile any pending optimistic votes against the fresh server data.
       get().reconcileVotes(proposals);
     } catch (err) {
@@ -191,10 +252,17 @@ export const useProposalStore = create<ProposalState>((set, get) => ({
     const votedMap = new Map<string, VoteRecord>(
       entries.filter((e): e is [string, VoteRecord] => e !== null)
     );
-    set({ votedMap });
+    set({
+      votedMap,
+      participationScore: computeParticipationScore(get().proposals, votedMap),
+    });
   },
 
-  clearVotes: () => set({ votedMap: new Map() }),
+  clearVotes: () =>
+    set({
+      votedMap: new Map(),
+      participationScore: computeParticipationScore(get().proposals, new Map()),
+    }),
 
   setPage: (page) => {
     const { proposals, pageSize } = get();
@@ -203,7 +271,10 @@ export const useProposalStore = create<ProposalState>((set, get) => ({
     set({ currentPage: safePage });
   },
 
-  setSort: (sort) => {
-    set({ sort: parseProposalSort(sort), currentPage: 1 });
+  setViewMode: (mode) => set({ viewMode: mode }),
+
+  reconcileVotes: (proposals) => {
+    const { votedMap } = get();
+    set({ participationScore: computeParticipationScore(proposals, votedMap) });
   },
 }));

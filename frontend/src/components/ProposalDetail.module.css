@@ -159,7 +159,12 @@
   font-size: var(--font-size-base);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
-  transition: background var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .voteBtn {
+    transition: background var(--transition-fast), box-shadow var(--transition-fast);
+  }
 }
 
 .voteBtn:focus-visible {

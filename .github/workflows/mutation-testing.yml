@@ -7,6 +7,9 @@ on:
     paths:
       - 'contracts/governance/src/lib.rs'
       - 'contracts/governance/src/test.rs'
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
 
 env:
   MUTATION_SCORE_THRESHOLD: '70'
@@ -132,3 +135,15 @@ jobs:
           name: mutants-report
           path: mutants-out/
           retention-days: 14
+
+  report-failure:
+    name: Report scheduled failure
+    needs: mutants
+    if: always() && github.event_name == 'schedule'
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      workflow_name: Mutation Testing
+      job_name: cargo-mutants (governance)
+      status: ${{ needs.mutants.result }}
+      run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    secrets: inherit

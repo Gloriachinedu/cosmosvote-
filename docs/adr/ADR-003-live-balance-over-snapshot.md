@@ -15,7 +15,12 @@ The original decision (ADR-003 v1) was to use live balance for simplicity. Howev
 
 ## Decision
 
-Use snapshot voting: `create_proposal` sets `snapshot_ledger = env.ledger().sequence()` at proposal creation time, and `cast_vote` fetches voting power using `token.balance_at(voter, proposal.snapshot_ledger)`. The snapshot is immutable after proposal creation. Live balance is no longer read at vote time.
+Snapshot voting is the target design. Live balance is no longer read at vote time.
+
+- `create_proposal` sets `snapshot_ledger = env.ledger().sequence()` at proposal creation time. The field is immutable after proposal creation.
+- `cast_vote` fetches voting power using `token.balance_at(voter, proposal.snapshot_ledger)`.
+- `balance_at(owner, ledger)` returns the owner's balance as of the given ledger sequence (inclusive: a snapshot recorded at ledger `L` reflects all transfers applied up to and including ledger `L`). If no snapshot exists at or before the requested ledger for that owner, the token contract falls back to the owner's live balance.
+- Delegated voting power is resolved through `get_delegated_weight(voter, proposal.snapshot_ledger)`, which aggregates the voter's own snapshot balance and the snapshot balances of accounts that delegated to them.
 
 ## Rationale
 
@@ -47,8 +52,36 @@ The migration from ADR-003 v1 (live balance) is complete:
 3. Token contract has BalanceSnapshot storage (already present)
 4. Tests mint tokens before proposal creation and demonstrate attack vectors and their mitigation
 
+## Example: Computing Vote Weight
+
+A voter or keeper computing vote weight for a proposal must always use the proposal's `snapshot_ledger`, never the current ledger sequence:
+
+```rust
+// 1. Read the proposal to obtain its immutable snapshot ledger.
+let proposal = governance.get_proposal(&proposal_id);
+
+// 2. Own weight: balance as of the proposal's snapshot ledger.
+let own_weight = token.balance_at(&voter, proposal.snapshot_ledger);
+
+// 3. Delegated weight: snapshot balances of accounts that delegated to `voter`.
+let delegated_weight = governance.get_delegated_weight(&voter, proposal.snapshot_ledger);
+
+// 4. Total vote weight used by `cast_vote`.
+let total_weight = own_weight + delegated_weight;
+```
+
+Incorrect usage (do not do this):
+
+```rust
+// WRONG: reads live balance at vote time, bypassing the snapshot.
+let weight = token.balance_at(&voter, env.ledger().sequence());
+```
+
+A keeper previewing an upcoming vote should follow the same pattern: pass `proposal.snapshot_ledger` to both `balance_at` and `get_delegated_weight` so the preview matches the weight `cast_vote` will record.
+
 ## References
 
 - Token contract balance_at implementation: `contracts/token/src/storage.rs`
 - Integration tests demonstrating snapshot voting behavior
+- Frontend wallet/balance state is managed via Zustand (replacing React Context) — see [ADR-008: Frontend State Management](./ADR-008-frontend-state-management.md)
 

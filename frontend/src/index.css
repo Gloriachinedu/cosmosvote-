@@ -69,7 +69,12 @@ body {
   background: var(--bg-page);
   color: var(--text-primary);
   font-family: system-ui, sans-serif;
-  transition: background 0.2s, color 0.2s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body {
+    transition: background 0.2s, color 0.2s;
+  }
 }
 
 /* Global keyboard focus indicator */
@@ -93,6 +98,34 @@ summary:focus-visible,
 /* Suppress the focus ring only for mouse interactions */
 :focus:not(:focus-visible) {
   outline: none;
+}
+
+/* Skip-to-main-content link: hidden until focused (WCAG 2.4.1) */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  z-index: 10000;
+  background: var(--bg-header);
+  color: var(--text-header);
+  padding: 0.5rem 1rem;
+  border-radius: 0.375rem;
+  text-decoration: none;
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
 }
 
 /* Dark theme: use a lighter ring for sufficient contrast */

@@ -84,6 +84,8 @@ export function CookieConsent({ onDecision }: CookieConsentProps) {
     onDecision?.(accepted);
   }
 
+  // Audit note (Issue #593): this component renders no <img> elements, so no
+  // alt text is required here. Any future decorative icon added must use alt="".
   return (
     <div
       role="dialog"

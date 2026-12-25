@@ -49,6 +49,12 @@
   "nav_dashboard": "Dashboard",
   "nav_docs": "Docs",
 
+  "faq_title": "Frequently Asked Questions",
+  "faq_governance_question": "How does governance work?",
+  "faq_governance_answer": "New to CosmosVote? Read our plain-language governance explainer to learn how to create a proposal, how voting power works, how quorum is calculated, and what execution means.",
+  "faq_governance_link": "Read the governance explainer",
+  "faq_governance_link_aria": "Open the plain-language governance explainer",
+
   "rpc_warning_prefix": "RPC warning:",
   "error_prefix": "Error:",
   "theme_switch_to_dark": "Switch to dark mode",
@@ -105,5 +111,28 @@
   "vote_submit": "Submit vote",
   "vote_submitting": "Submitting vote...",
   "vote_error_failed": "Failed to submit vote",
-  "vote_success": "Vote submitted successfully"
+  "vote_success": "Vote submitted successfully",
+
+  "proposer_profile_heading": "Proposer Profile",
+  "proposer_explorer_link": "View on Stellar Explorer",
+  "proposer_empty_title": "No proposals from this proposer",
+  "proposer_empty_message": "This address has not created any proposals yet.",
+  "proposer_back_link": "Back to proposals",
+
+  "participation_badge_title": "Governance Participation",
+  "participation_score_label": "Participation score",
+  "participation_share_link": "Share link",
+  "participation_share_image": "Share image",
+  "participation_threshold_message": "You have participated in over 50% of proposals while holding tokens.",
+
+  "quorum_progress_label": "% of quorum",
+  "quorum_met_indicator": "Quorum met",
+  "quorum_progress_aria": "Quorum progress",
+
+  "timeline_view_toggle": "Timeline view",
+  "grid_view_toggle": "Grid view",
+  "timeline_aria_label": "Governance timeline",
+  "timeline_axis_start": "Start",
+  "timeline_axis_end": "End",
+  "timeline_axis_today": "Today"
 }

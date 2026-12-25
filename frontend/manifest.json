@@ -3,6 +3,7 @@
   "short_name": "CosmosVote",
   "description": "On-chain governance and voting app for Stellar Soroban",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#4A90E2",
   "theme_color": "#4A90E2",

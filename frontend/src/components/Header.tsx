@@ -9,9 +9,12 @@
  *  ✓ Menu closes when the user clicks outside or presses Escape
  */
 import { useEffect, useRef, useState } from 'react';
+import { checkRpcReachability } from '../api';
 import { ACTIVE_NETWORK } from '../config';
 import { useI18n } from '../i18n/I18nContext';
+import { useWalletStore } from '../store/walletStore';
 import { formatTokenAmount, maskAddress } from '../utils';
+import { ConfirmModal } from './ConfirmModal';
 import styles from './Header.module.css';
 
 interface HeaderProps {
@@ -21,6 +24,8 @@ interface HeaderProps {
   tokenBalance: bigint | null;
   /** Token decimal places */
   decimals: number;
+  /** Whether the token balance is still loading */
+  balanceLoading?: boolean;
   /** Called when the user requests wallet connect */
   onConnect: () => void;
   /** Called when the user disconnects the wallet */
@@ -44,6 +49,7 @@ export function Header({
   walletAddress,
   tokenBalance,
   decimals,
+  balanceLoading = false,
   onConnect,
   onDisconnect,
   theme,
@@ -54,8 +60,69 @@ export function Header({
   const resolvedConnectLabel = connectLabel ?? t('header.connectWallet');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showFullAddress, setShowFullAddress] = useState(false);
+  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const hamburgerRef = useRef<HTMLButtonElement>(null);
+  const hasDraft = useWalletStore((state) => state.hasDraft);
+
+  // Request disconnect: confirm first if an unsaved draft exists
+  const handleDisconnectRequest = () => {
+    if (hasDraft) {
+      setConfirmDisconnectOpen(true);
+    } else {
+      onDisconnect();
+    }
+  };
+
+  const handleConfirmDisconnect = () => {
+    setConfirmDisconnectOpen(false);
+    onDisconnect();
+  };
+
+  // Close confirmation modal on Escape key (document-level fallback)
+  useEffect(() => {
+    if (!confirmDisconnectOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmDisconnectOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [confirmDisconnectOpen]);
+
+  // Poll RPC reachability every 30 s (issue #588)
+  useEffect(() => {
+    let cancelled = false;
+
+    const poll = async () => {
+      let connected = false;
+      try {
+        connected = await checkRpcReachability();
+      } catch {
+        connected = false;
+      }
+      if (cancelled) return;
+
+      const prev = prevRpcConnectedRef.current;
+      if (!connected && (prev === true || prev === null)) {
+        // New disconnect transition – re-show the banner
+        setBannerDismissed(false);
+      }
+      prevRpcConnectedRef.current = connected;
+      setRpcConnected(connected);
+    };
+
+    void poll();
+    const intervalId = window.setInterval(() => {
+      void poll();
+    }, 30000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, []);
 
   // Close menu on Escape key
   useEffect(() => {
@@ -97,9 +164,31 @@ export function Header({
 
   return (
     <header className={styles.header} role="banner">
+      {/* ── RPC disconnect banner (issue #588) ── */}
+      {rpcConnected === false && !bannerDismissed && (
+        <div className={styles.rpcBanner} role="alert">
+          <span>RPC connection lost. Data may be stale.</span>
+          <button
+            type="button"
+            className={styles.rpcBannerDismiss}
+            aria-label="Dismiss"
+            onClick={() => setBannerDismissed(true)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* ── Brand ── */}
       <div className={styles.brand}>
-        <h1 className={styles.title}>🌌 CosmosVote</h1>
+        <h1 className={styles.title}>
+          <img
+            src="/logo.svg"
+            alt="CosmosVote"
+            className={styles.logo}
+          />
+          CosmosVote
+        </h1>
         <span className={styles.subtitle}>
           {t('header.subtitle', { network: ACTIVE_NETWORK })}
         </span>
@@ -125,6 +214,32 @@ export function Header({
 
       {/* ── Right-side controls (theme toggle + wallet) ── */}
       <div className={styles.controls}>
+        {/* RPC connection status indicator (issue #588) */}
+        <span
+          role="status"
+          aria-label={
+            rpcConnected === null
+              ? 'RPC status unknown'
+              : rpcConnected
+                ? 'RPC connected'
+                : 'RPC disconnected'
+          }
+          title={
+            rpcConnected === null
+              ? 'RPC status unknown'
+              : rpcConnected
+                ? 'RPC connected'
+                : 'RPC disconnected'
+          }
+          className={`${styles.rpcStatusDot} ${
+            rpcConnected === null
+              ? styles.rpcStatusUnknown
+              : rpcConnected
+                ? styles.rpcStatusConnected
+                : styles.rpcStatusDisconnected
+          }`}
+        />
+
         {/* Theme toggle */}
         <button
           onClick={onToggleTheme}
@@ -135,7 +250,7 @@ export function Header({
               : t('header.switchToDarkMode')
           }
         >
-          {theme === 'dark' ? '☀️' : '🌙'}
+          <span aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
         </button>
 
         {/* Wallet section */}
@@ -153,13 +268,22 @@ export function Header({
             >
               {showFullAddress ? walletAddress : maskAddress(walletAddress)}
             </button>
-            {tokenBalance !== null && (
-              <span className={styles.balance}>
-                {formatTokenAmount(tokenBalance, decimals)}
-              </span>
+            {balanceLoading ? (
+              <span
+                className={styles.balanceSkeleton}
+                role="status"
+                aria-busy="true"
+                aria-label={t('header.loadingBalance')}
+              />
+            ) : (
+              tokenBalance !== null && (
+                <span className={styles.balance}>
+                  {formatTokenAmount(tokenBalance, decimals)}
+                </span>
+              )
             )}
             <button
-              onClick={onDisconnect}
+              onClick={handleDisconnectRequest}
               className={styles.disconnectBtn}
               aria-label={t('header.disconnectWallet')}
             >
@@ -219,13 +343,22 @@ export function Header({
               <span className={styles.mobileAddress}>
                 {maskAddress(walletAddress)}
               </span>
-              {tokenBalance !== null && (
-                <span className={styles.balance}>
-                  {formatTokenAmount(tokenBalance, decimals)}
-                </span>
+              {balanceLoading ? (
+                <span
+                  className={styles.balanceSkeleton}
+                  role="status"
+                  aria-busy="true"
+                  aria-label={t('header.loadingBalance')}
+                />
+              ) : (
+                tokenBalance !== null && (
+                  <span className={styles.balance}>
+                    {formatTokenAmount(tokenBalance, decimals)}
+                  </span>
+                )
               )}
               <button
-                onClick={() => { onDisconnect(); setMenuOpen(false); }}
+                onClick={() => { handleDisconnectRequest(); setMenuOpen(false); }}
                 className={styles.disconnectBtn}
               >
                 {t('header.disconnect')}
@@ -241,6 +374,17 @@ export function Header({
           )}
         </div>
       </div>
+
+      {/* ── Disconnect confirmation modal ── */}
+      {confirmDisconnectOpen && (
+        <ConfirmModal
+          title="Disconnect wallet"
+          message="Disconnecting will discard your unsaved draft"
+          confirmLabel="Disconnect"
+          onConfirm={handleConfirmDisconnect}
+          onCancel={() => setConfirmDisconnectOpen(false)}
+        />
+      )}
     </header>
   );
 }

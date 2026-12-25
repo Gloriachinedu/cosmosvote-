@@ -139,6 +139,28 @@ pub struct Proposal {
     pub start_time: u64,
     pub end_time: u64,
     pub state: ProposalState,
+    /// Ledger sequence at which voting power is snapshotted for this proposal.
+    ///
+    /// Captured as `env.ledger().sequence()` when the proposal is created and
+    /// never mutated afterwards. It is the ledger argument that must be passed
+    /// to the voting token's `balance_at(owner, ledger)` entry point when
+    /// computing vote weight, so that every voter's weight reflects their
+    /// balance at the same point in time regardless of when they vote.
+    ///
+    /// Example (voter or keeper computing vote weight):
+    ///
+    /// ```ignore
+    /// // `token` is the SEP-41 voting token configured in `GovernanceConfig`.
+    /// // `proposal` is the stored `Proposal` being voted on.
+    /// let weight: i128 = token.balance_at(&voter, &proposal.snapshot_ledger);
+    /// if weight <= 0 {
+    ///     return Err(ContractError::NoVotingPower);
+    /// }
+    /// ```
+    ///
+    /// Implementations must not substitute the current ledger sequence here:
+    /// doing so would allow balances acquired after proposal creation to be
+    /// used for voting.
     pub snapshot_ledger: u32,
     pub voter_count: u32,
     /// Optional treasury disbursement to execute on proposal execution.
