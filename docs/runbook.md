@@ -531,8 +531,9 @@ This section documents the response procedures for the three most likely product
 | Critical contract bug | Pause the contract | IR-2 above |
 | RPC unavailable | Switch to backup endpoint | IR-3 above |
 | Unknown / multi-vector | Pause the contract as a precaution | See [Section 1](#1-pause-the-contract) |
+| Keeper not finalising proposals | Check keeper health and run manual finalise fallback | [Keeper Service Runbook](./keeper-service.md#runbook) |
 
 For all P0 incidents, open a private GitHub security advisory immediately:
 **GitHub repo → Security → Advisories → New draft advisory.**
 
-See also: [docs/security/threat-model.md](./security/threat-model.md) | [SECURITY.md](../SECURITY.md)
+See also: [docs/security/threat-model.md](./security/threat-model.md) | [Keeper Service Runbook](./keeper-service.md#runbook) | [SECURITY.md](../SECURITY.md)
