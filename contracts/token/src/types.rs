@@ -22,5 +22,5 @@ pub enum ContractError {
     NotPendingAdmin      = 51,
     ContractPaused       = 60,
     NotPaused            = 61,
-    InvalidMetadataUri   = 70,
+    AccountFrozen        = 70,
 }

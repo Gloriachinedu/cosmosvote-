@@ -2,6 +2,12 @@
 //!
 //! SEP-41-compatible governance token with balances, transfers,
 //! mint/burn, spending allowances, and admin controls.
+//!
+//! # Soroban Gotchas
+//!
+//! Before modifying this contract, review the Soroban-specific pitfalls guide
+//! at `docs/soroban-gotchas.md` (storage TTL expiry, instruction budgets,
+//! `no_std` constraints, WASM size limits, and more).
 
 #![no_std]
 
@@ -108,6 +114,11 @@ impl TokenContract {
         TokenStorage::paused(&env)
     }
 
+    /// Returns whether `account` is currently frozen.
+    pub fn is_frozen(env: Env, account: Address) -> bool {
+        TokenStorage::is_frozen(&env, &account)
+    }
+
     /// Return the token name (SEP-41).
     pub fn name(env: Env) -> String {
         TokenStorage::name(&env)
@@ -143,6 +154,7 @@ impl TokenContract {
     ) -> Result<(), ContractError> {
         from.require_auth();
         Self::assert_not_paused(&env)?;
+        Self::assert_not_frozen(&env, &from)?;
         Self::validate_amount(amount)?;
 
         let from_bal = TokenStorage::balance(&env, &from);
@@ -172,6 +184,7 @@ impl TokenContract {
     ) -> Result<(), ContractError> {
         spender.require_auth();
         Self::assert_not_paused(&env)?;
+        Self::assert_not_frozen(&env, &from)?;
         Self::validate_amount(amount)?;
 
         let allowance_record = TokenStorage::allowance_record(&env, &from, &spender)
@@ -229,6 +242,7 @@ impl TokenContract {
         expiry_ledger: Option<u32>,
     ) -> Result<(), ContractError> {
         owner.require_auth();
+        Self::assert_not_frozen(&env, &owner)?;
         if amount < 0 {
             return Err(ContractError::InvalidAmount);
         }
@@ -376,6 +390,7 @@ impl TokenContract {
         delegate_to: Address,
     ) -> Result<(), ContractError> {
         owner.require_auth();
+        Self::assert_not_frozen(&env, &owner)?;
 
         // Guard: cannot delegate to self
         if owner == delegate_to {
@@ -524,21 +539,32 @@ impl TokenContract {
         Ok(())
     }
 
-    /// Set the off-chain token metadata URI. Admin only.
-    ///
-    /// The URI must be an HTTPS URL (i.e. start with `https://`).
-    pub fn set_metadata_uri(
+    /// Freeze `account`, blocking transfers, approvals, delegation and voting.
+    /// Admin only.
+    pub fn freeze_account(
         env: Env,
         admin: Address,
-        uri: String,
+        account: Address,
     ) -> Result<(), ContractError> {
         admin.require_auth();
         Self::assert_admin(&env, &admin)?;
 
-        Self::validate_metadata_uri(&uri)?;
+        TokenStorage::set_frozen(&env, &account, true);
+        TokenEvents::account_frozen(&env, &admin, &account);
+        Ok(())
+    }
 
-        TokenStorage::set_metadata_uri(&env, &uri);
-        TokenEvents::metadata_uri_updated(&env, &uri);
+    /// Unfreeze a previously frozen `account`. Admin only.
+    pub fn unfreeze_account(
+        env: Env,
+        admin: Address,
+        account: Address,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        Self::assert_admin(&env, &admin)?;
+
+        TokenStorage::set_frozen(&env, &account, false);
+        TokenEvents::account_unfrozen(&env, &admin, &account);
         Ok(())
     }
 
@@ -570,18 +596,11 @@ impl TokenContract {
         }
     }
 
-    /// Validate that `uri` is a non-empty HTTPS URL.
-    fn validate_metadata_uri(uri: &String) -> Result<(), ContractError> {
-        const PREFIX: &[u8] = b"https://";
-        let len = uri.len() as usize;
-        if len <= PREFIX.len() {
-            return Err(ContractError::InvalidMetadataUri);
+    fn assert_not_frozen(env: &Env, account: &Address) -> Result<(), ContractError> {
+        if TokenStorage::is_frozen(env, account) {
+            Err(ContractError::AccountFrozen)
+        } else {
+            Ok(())
         }
-        let mut buf = [0u8; 8];
-        uri.copy_into_slice(&mut buf);
-        if &buf[..PREFIX.len()] != PREFIX {
-            return Err(ContractError::InvalidMetadataUri);
-        }
-        Ok(())
     }
 }

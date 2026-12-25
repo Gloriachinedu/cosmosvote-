@@ -9,6 +9,7 @@ import {
   TransactionBuilder,
   Operation,
   BASE_FEE,
+  scValToNative,
 } from '@stellar/stellar-sdk';
 import { KeeperConfig, Proposal, FinalizationResult, FinalizationReport } from './types';
 import { AlertService } from './alerts';
@@ -42,14 +43,8 @@ export class KeeperService {
   private contract: Contract;
   private alertService: AlertService;
 
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private stopped = false;
-  private paused = false;
-  private consecutivePauseDetections = 0;
-  private currentIntervalMs: number;
-
-  constructor(private config: KeeperConfig) {
-    this.server = new SorobanRpc.Server(config.rpcUrl);
+  constructor(private config: KeeperConfig, server?: SorobanRpc.Server) {
+    this.server = server ?? new SorobanRpc.Server(config.rpcUrl);
     this.sourceKeypair = Keypair.fromSecret(config.keeperSecretKey);
     this.contract = new Contract(config.governanceContractId);
     this.alertService = new AlertService(config.alerts);
@@ -168,13 +163,19 @@ export class KeeperService {
   }
 
   /**
-   * Poll for expired proposals and finalize them
+   * Poll for expired proposals and finalize them.
+   * Exposed publicly so it can be driven directly (e.g. from smoke tests).
    */
-  private async pollAndFinalize(): Promise<void> {
+  async pollAndFinalize(): Promise<void> {
     const timestamp = new Date();
     console.log(`[${timestamp.toISOString()}] Checking for expired proposals...`);
 
     try {
+      if (!(await this.pingContract())) {
+        console.warn('Governance contract is paused; skipping this poll');
+        return;
+      }
+
       const expiredProposals = await this.getExpiredProposals();
       console.log(`Found ${expiredProposals.length} expired proposal(s)`);
 
@@ -241,9 +242,33 @@ export class KeeperService {
   }
 
   /**
+   * Liveness check: true if the contract is accepting calls, false if paused.
+   * Throws if the contract is uninitialized or unreachable.
+   */
+  private async pingContract(): Promise<boolean> {
+    const account = await this.server.getAccount(this.sourceKeypair.publicKey());
+    const transaction = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: this.getNetworkPassphrase(),
+    })
+      .addOperation(this.contract.call('ping'))
+      .setTimeout(30)
+      .build();
+
+    const simulated = await this.server.simulateTransaction(transaction);
+    if (SorobanRpc.Api.isSimulationError(simulated)) {
+      throw new Error(`Governance contract health check failed: ${simulated.error}`);
+    }
+    if (!simulated.result) {
+      throw new Error('Governance contract health check returned no result');
+    }
+    return scValToNative(simulated.result.retval) === true;
+  }
+
+  /**
    * Get all expired Active proposals
    */
-  private async getExpiredProposals(): Promise<Proposal[]> {
+  async getExpiredProposals(): Promise<Proposal[]> {
     try {
       // Get proposal count
       const countResult = await this.server.getContractData(
@@ -277,7 +302,7 @@ export class KeeperService {
   /**
    * Finalize a single proposal
    */
-  private async finalizeProposal(proposalId: bigint): Promise<FinalizationResult> {
+  async finalizeProposal(proposalId: bigint): Promise<FinalizationResult> {
     try {
       // Get account
       const account = await this.server.getAccount(this.sourceKeypair.publicKey());

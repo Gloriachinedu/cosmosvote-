@@ -27,6 +27,7 @@
 
 import {
   createContext,
+  createElement,
   useCallback,
   useContext,
   useEffect,
@@ -47,7 +48,8 @@ export const SUPPORTED_LOCALES: { code: Locale; label: string; nativeLabel: stri
 // Derived from the English locale — all other locales must satisfy this shape.
 import type enRaw from './locales/en.json';
 export type TranslationMap = typeof enRaw;
-export type TranslationKey = keyof TranslationMap;
+/** Keys are strings so callers can pass dotted keys and interpolation vars. */
+export type TranslationKey = string;
 
 // ── Static imports of locale JSON files ─────────────────────────────────────
 // Vite resolves these at build time; no network request needed.
@@ -76,14 +78,14 @@ function readStoredLocale(): Locale {
 // ── Context ──────────────────────────────────────────────────────────────────
 interface I18nContextValue {
   /** Translate a key, falling back to English if the key is missing */
-  t: (key: TranslationKey) => string;
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
   /** Current active locale */
   locale: Locale;
   /** Change the active locale */
   setLocale: (locale: Locale) => void;
 }
 
-const I18nContext = createContext<I18nContextValue | null>(null);
+export const I18nContext = createContext<I18nContextValue | null>(null);
 
 // ── Provider ─────────────────────────────────────────────────────────────────
 export function I18nProvider({ children }: { children: ReactNode }) {
@@ -106,19 +108,25 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [locale]);
 
   const t = useCallback(
-    (key: TranslationKey): string => {
-      const messages = LOCALES[locale];
-      // Explicit key lookup — fall back to English if value is undefined
-      const value = (messages as Record<string, string>)[key] ?? (en as Record<string, string>)[key] ?? key;
+    (key: TranslationKey, vars?: Record<string, string | number>): string => {
+      const messages = LOCALES[locale] as Record<string, string>;
+      // Explicit key lookup — fall back to English if value is undefined.
+      let value = messages[key] ?? (en as Record<string, string>)[key] ?? key;
+      if (vars) {
+        for (const [name, replacement] of Object.entries(vars)) {
+          value = value.replaceAll(`{{${name}}}`, String(replacement));
+        }
+      }
       return value;
     },
     [locale],
   );
 
-  return (
-    <I18nContext.Provider value={{ t, locale, setLocale }}>
-      {children}
-    </I18nContext.Provider>
+  // This module is a .ts file, so avoid JSX syntax here.
+  return createElement(
+    I18nContext.Provider,
+    { value: { t, locale, setLocale } },
+    children,
   );
 }
 

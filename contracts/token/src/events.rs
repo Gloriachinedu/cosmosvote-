@@ -96,10 +96,17 @@ impl TokenEvents {
         );
     }
 
-    pub fn metadata_uri_updated(env: &Env, uri: &soroban_sdk::String) {
+    pub fn account_frozen(env: &Env, admin: &Address, account: &Address) {
         env.events().publish(
-            (symbol_short!("token"), symbol_short!("metauri")),
-            uri.clone(),
+            (symbol_short!("token"), symbol_short!("freeze")),
+            (admin.clone(), account.clone()),
+        );
+    }
+
+    pub fn account_unfrozen(env: &Env, admin: &Address, account: &Address) {
+        env.events().publish(
+            (symbol_short!("token"), symbol_short!("unfreeze")),
+            (admin.clone(), account.clone()),
         );
     }
 }

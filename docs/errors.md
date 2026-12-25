@@ -192,7 +192,7 @@ async function getProposal(contractId: string, proposalId: bigint) {
 
 | Field | Detail |
 |-------|--------|
-| **Trigger** | A new proposal is submitted when 50 or more proposals are already active simultaneously. |
+| **Trigger** | A new proposal is submitted when the active proposal count has reached `max_active_proposals` (100 when configured as 0). Also returned by `update_voting_token()` while any proposal is active. |
 | **Common causes** | Governance spam or misconfigured automated proposal bots; slow finalization on a high-activity network. |
 | **Client action** | Display the current active proposal count and inform the user they must wait for active proposals to close before creating a new one. |
 
@@ -237,9 +237,12 @@ async function canVote(proposal: Proposal): Promise<boolean> {
 
 | Field | Detail |
 |-------|--------|
-| **Trigger** | `finalise()` is called before `proposal.end_time` has passed. |
-| **Common causes** | Scripts that finalize immediately after creating a proposal (useful in tests but wrong in production). |
+| **Trigger** | `finalise()` is called while the ledger timestamp is less than or equal to `proposal.end_time`. |
+| **Common causes** | Finalizing before the voting period ends, even if quorum is already met; scripts that finalize immediately after creating a proposal; relying on a local clock that is ahead of the ledger. |
+| **Resolution** | Read `end_time` with `get_proposal(proposal_id)`, wait until the ledger timestamp is strictly greater than it, then call `finalise()` again. Finalization is permissionless after that: any address can call it. |
 | **Client action** | Gate the "Finalize" button behind a timestamp check. Only enable it after `proposal.end_time`. |
+
+See also: [FAQ: Why am I getting VotingStillOpen when finalising?](./faq.md#why-am-i-getting-votingstillopen-when-finalising)
 
 #### `AlreadyVoted` — code 25
 
@@ -296,19 +299,19 @@ async function getVotingPower(
 
 | Field | Detail |
 |-------|--------|
-| **Trigger** | A voter submits a vote with the same choice as the vote already recorded for them on this proposal. Vote changes are **not supported**: once a vote is cast it is final, and re-submitting the identical choice is rejected with this error rather than being treated as a no-op. |
-| **Common causes** | Double-clicking the vote button; retrying a transaction that already landed; UI state out of sync with on-chain state so the user re-submits their existing choice. |
-| **Client action** | Call `has_voted(proposal_id, voter)` and `get_vote()` before submitting. If a vote already exists, show "You have already voted" and disable the vote buttons — there is no supported way to change or replace a cast vote. |
+| **Trigger** | `change_vote()` is called with the choice already recorded for the voter. A second `cast_vote()` returns `AlreadyVoted` (25) instead. |
+| **Common causes** | Selecting the current option in a change-vote form; retrying a change that already landed. |
+| **Client action** | Read `get_vote()` first and disable the option the voter has already chosen. |
 
 ---
 
-### Admin errors (30–37)
+### Admin and proposal input errors (30–39, 42–43)
 
 #### `NotAdmin` — code 30
 
 | Field | Detail |
 |-------|--------|
-| **Trigger** | An admin-only function (`execute`, `cancel`, `pause`, `update_quorum`, `transfer_admin`, etc.) is called by a non-admin address. |
+| **Trigger** | An admin-only function (`execute`, `cancel`, `pause`, `update_quorum`, `propose_admin`, etc.) is called by a non-admin address. |
 | **Common causes** | Using the wrong keypair; submitting an admin transaction from a regular user account. |
 | **Client action** | Verify the caller address matches `get_config().admin` before building admin transactions. Show clear "Admin only" messaging in the UI. |
 
@@ -316,15 +319,15 @@ async function getVotingPower(
 
 | Field | Detail |
 |-------|--------|
-| **Trigger** | `transfer_admin()` or `accept_admin()` receives an address that is not a valid Stellar account. |
-| **Common causes** | Typo in the address; passing a contract address where a user account is expected. |
-| **Client action** | Validate the new admin address with the Stellar SDK (e.g., `StrKey.isValidEd25519PublicKey()`) before submitting. |
+| **Trigger** | `propose_admin()` receives the all-zero Stellar address. |
+| **Common causes** | A placeholder address left in a script. |
+| **Client action** | Pass the real address of the new admin. Other mistyped addresses are not caught here; the transfer simply cannot be accepted, and can be cleared with `cancel_admin_transfer()`. |
 
 #### `QuorumUpdateNotAllowed` — code 32
 
 | Field | Detail |
 |-------|--------|
-| **Trigger** | `update_quorum()` is called outside the allowed window (only the first 10% of the voting period). |
+| **Trigger** | `update_quorum()` is called outside the allowed window (the first 10% of the voting period, and never with less than one hour remaining). |
 | **Common causes** | Attempting a quorum adjustment after significant voting has already occurred. |
 | **Client action** | Only surface the update-quorum UI in the early phase of the voting window. |
 
@@ -332,8 +335,8 @@ async function getVotingPower(
 
 | Field | Detail |
 |-------|--------|
-| **Trigger** | `accept_admin()` is called but no pending admin transfer is in progress. |
-| **Common causes** | Calling `accept_admin()` without a prior `transfer_admin()` call; double-accepting a transfer that already completed. |
+| **Trigger** | `accept_admin()` or `cancel_admin_transfer()` is called but no pending admin transfer is in progress. |
+| **Common causes** | Calling `accept_admin()` without a prior `propose_admin()` call; double-accepting a transfer that already completed. |
 | **Client action** | Check that a pending admin handoff is in progress before enabling the accept button. |
 
 #### `NotPendingAdmin` — code 34
@@ -367,6 +370,38 @@ async function getVotingPower(
 | **Trigger** | `create_proposal()` receives a `link` field with length 0 or > 256 characters. |
 | **Common causes** | Passing an empty string as the optional link (omit it instead); using overly long URLs. |
 | **Client action** | Pass `None` to omit the link. If providing one, validate it is a non-empty URL ≤ 256 characters. |
+
+#### `InvalidChoice` — code 38
+
+| Field | Detail |
+|-------|--------|
+| **Trigger** | Reserved for a `Vote::Choice` index that is not in `proposal.choices`. No contract path currently returns it. |
+| **Common causes** | An option index taken from a stale or different proposal. |
+| **Client action** | Read `proposal.choices` and check the index before submitting; do not rely on the contract to reject it. |
+
+#### `TooFewChoices` — code 39
+
+| Field | Detail |
+|-------|--------|
+| **Trigger** | `create_proposal()` receives exactly one entry in `choices`. |
+| **Common causes** | Submitting a multiple-choice form with only one option filled in. |
+| **Client action** | Send at least two choices, or an empty list for a standard Yes/No/Abstain proposal. |
+
+#### `TooManyChoices` — code 42
+
+| Field | Detail |
+|-------|--------|
+| **Trigger** | `create_proposal()` receives more than 10 entries in `choices`. |
+| **Common causes** | No limit on the number of options in the form. |
+| **Client action** | Limit the form to 10 choices. |
+
+#### `InvalidChoiceLength` — code 43
+
+| Field | Detail |
+|-------|--------|
+| **Trigger** | `create_proposal()` receives a choice that is empty or longer than 64 bytes. |
+| **Common causes** | A blank option row; a long label, or one using multi-byte characters. |
+| **Client action** | Require each choice to be 1–64 bytes when UTF-8 encoded. |
 
 ---
 
@@ -402,7 +437,7 @@ async function getVotingPower(
 
 ---
 
-### Execution error (60)
+### Execution and treasury errors (60–62)
 
 #### `ExecutionFailed` — code 60
 
@@ -412,6 +447,22 @@ async function getVotingPower(
 | **Common causes** | Treasury contract not deployed or paused; insufficient treasury balance for the requested disbursement; cross-contract invocation error. |
 | **Client action** | Inspect the transaction's diagnostic events for the treasury sub-call failure. Resolve the treasury issue and retry `execute()`. |
 | **Proposal state** | The proposal is moved to `ProposalState::ExecutionFailed` instead of being left in `Passed` (which would misleadingly suggest execution never ran) or `Executed` (which would misreport success). `execute()` accepts proposals in either `Passed` or `ExecutionFailed` state, so the admin can call `execute()` again after fixing the underlying issue — it will retry the disbursement and move to `Executed` on success. |
+
+#### `InvalidTreasuryAmount` — code 61
+
+| Field | Detail |
+|-------|--------|
+| **Trigger** | `create_proposal()` receives a treasury action with `amount <= 0`. |
+| **Common causes** | A blank amount sent as zero; a unit conversion that rounds down to zero. |
+| **Client action** | Require a positive amount after converting to base units. |
+
+#### `InvalidRecipient` — code 62
+
+| Field | Detail |
+|-------|--------|
+| **Trigger** | `create_proposal()` receives a treasury action whose recipient is the all-zero Stellar address. |
+| **Common causes** | A placeholder address left in a form or script. |
+| **Client action** | Require a real recipient address and ask the proposer to confirm it. |
 
 ---
 
@@ -426,6 +477,15 @@ async function getVotingPower(
 | 20 | `InvalidAmount` | Zero or negative transfer amount. | UI allowing 0-value sends. | Enforce `amount > 0` client-side. |
 | 21 | `InsufficientBalance` | Sender balance < transfer amount. | User has fewer tokens than requested. | Fetch balance before submitting. |
 | 22 | `AllowanceExceeded` | `transfer_from()` amount exceeds the approved allowance, or the allowance has expired. | Allowance not increased before spending; allowance's `expiry_ledger` has passed. | Call `approve()` with sufficient allowance and a future `expiry_ledger` first. |
+| 30 | `CannotDelegateSelf` | `delegate()` names the owner as the delegate. | Own address entered in the delegate field. | Enter a different address. |
+| 31 | `AlreadyDelegating` | `delegate()` called while a delegation exists. | Trying to switch delegates in one step. | Call `undelegate()` first. |
+| 32 | `NotDelegating` | `undelegate()` called with no delegation. | Retrying a removal that already landed. | Check `get_delegation()` first. |
+| 33 | `DelegationCycle` | The chosen delegate already delegates to the owner. | Two holders delegating to each other. | Choose another delegate, or have them undelegate first. |
+| 40 | `InvalidExpiry` | `approve()` receives an `expiry_ledger` at or before the current ledger. | A stale ledger number, or a timestamp used as a ledger. | Use a future ledger sequence. |
+| 50 | `NoPendingAdmin` | Admin transfer accepted when none is pending. | Transfer never proposed or already completed. | Call `propose_admin()` first. |
+| 51 | `NotPendingAdmin` | Admin transfer accepted by the wrong account. | Wrong wallet connected. | Use the proposed admin account. |
+| 60 | `ContractPaused` | A pausable token operation is called while the token is paused, or `pause()` is called twice. | Token paused by the admin. | Wait for the admin to unpause. |
+| 61 | `NotPaused` | `unpause()` called when the token is not paused. | Script run twice. | Check the paused state first. |
 
 ### Allowance expiry
 
@@ -437,26 +497,57 @@ async function getVotingPower(
 
 ## Frontend Error Mapping
 
-The frontend maps contract error codes to user-friendly messages via `frontend/src/errors.ts`. The pattern below handles both numeric codes returned by the Soroban SDK and named variants:
+`frontend/src/errors.ts` holds the user-facing text. `ERROR_MESSAGES` covers every governance
+error and `TOKEN_ERROR_MESSAGES` covers the token errors that have user-facing text. Codes are
+only unique within one contract, so pick the map by the contract that returned the error.
 
-```typescript
-// frontend/src/errors.ts (example)
-export const CONTRACT_ERRORS: Record<number, { message: string; action: string }> = {
-  10: { message: "Proposal not found.",        action: "Refresh the proposal list." },
-  11: { message: "Proposal is not active.",    action: "Check the proposal status." },
-  18: { message: "Insufficient token balance.",action: "Acquire VOTE tokens before retrying." },
-  22: { message: "Voting has not started yet.",action: "Check the voting start time." },
-  23: { message: "Voting period has ended.",   action: "You can no longer vote on this proposal." },
-  25: { message: "You have already voted.",    action: "Use 'Change Vote' or 'Retract Vote'." },
-  26: { message: "No voting power.",           action: "Your balance at snapshot was zero, or you have delegated." },
-  40: { message: "Contract is paused.",        action: "Wait for admin to unpause or contact support." },
-};
+| Contract | Code | Name | Message |
+|----------|------|------|---------|
+| Governance | 1 | `AlreadyInitialized` | The contract has already been initialized and cannot be initialized again. |
+| Governance | 2 | `NotInitialized` | The contract has not been initialized yet and is not ready for use. |
+| Governance | 10 | `ProposalNotFound` | The requested proposal could not be found on-chain. |
+| Governance | 11 | `ProposalNotActive` | The proposal is not currently in an active voting state. |
+| Governance | 12 | `ProposalNotPassed` | The proposal did not pass and cannot be executed. |
+| Governance | 13 | `InvalidTitle` | The proposal title is missing or exceeds the supported length. |
+| Governance | 14 | `InvalidDescription` | The proposal description is missing or exceeds the supported length. |
+| Governance | 15 | `InvalidQuorum` | The specified quorum is invalid for this proposal. |
+| Governance | 16 | `QuorumExceedsSupply` | The quorum requirement is higher than the total token supply. |
+| Governance | 17 | `InvalidDurationRange` | The voting duration is outside the allowed contract limits. |
+| Governance | 18 | `InsufficientBalance` | The account balance is too low to create a proposal or perform a token action. |
+| Governance | 19 | `ProposalCooldown` | The proposer is still in a cooldown period and cannot submit another proposal yet. |
+| Governance | 20 | `QuorumBelowFloor` | The quorum is below the minimum this DAO allows. |
+| Governance | 21 | `ProposalsStillActive` | Too many proposals are active, or active proposals block this change. |
+| Governance | 22 | `VotingNotStarted` | Voting has not started for this proposal yet. |
+| Governance | 23 | `VotingPeriodEnded` | The voting period has already ended for this proposal. |
+| Governance | 24 | `VotingStillOpen` | The proposal voting period is still open and cannot be finalized yet. |
+| Governance | 25 | `AlreadyVoted` | The voter has already voted on this proposal. |
+| Governance | 26 | `NoVotingPower` | The account has no voting power for this proposal. |
+| Governance | 27 | `AdminVoteRestricted` | The admin is not allowed to vote on their own proposals. |
+| Governance | 28 | `VoteNotFound` | No vote record was found for the given voter and proposal. |
+| Governance | 29 | `VoteAlreadySame` | The new vote is the same as the vote already recorded. |
+| Governance | 30 | `NotAdmin` | The caller is not authorized as the admin for the contract action. |
+| Governance | 31 | `InvalidNewAdmin` | The new admin address provided is invalid. |
+| Governance | 32 | `QuorumUpdateNotAllowed` | The quorum can no longer be changed for this proposal. |
+| Governance | 33 | `NoPendingAdmin` | There is no admin transfer waiting to be completed. |
+| Governance | 34 | `NotPendingAdmin` | This account is not the proposed new admin. |
+| Governance | 35 | `NotProposer` | Only the original proposer can amend this proposal. |
+| Governance | 36 | `VotesAlreadyCast` | The proposal can no longer be amended because voting has begun. |
+| Governance | 37 | `InvalidLink` | The proposal link is empty or too long. |
+| Governance | 38 | `InvalidChoice` | The selected voting option is not valid for this proposal. |
+| Governance | 39 | `TooFewChoices` | A multiple-choice proposal needs at least two options. |
+| Governance | 40 | `ContractPaused` | The contract is currently paused and cannot perform this action. |
+| Governance | 41 | `NotPaused` | The contract is not paused and cannot be unpaused. |
+| Governance | 42 | `TooManyChoices` | The proposal has too many voting options. |
+| Governance | 43 | `InvalidChoiceLength` | A voting option is empty or too long. |
+| Governance | 50 | `ArithmeticOverflow` | An arithmetic operation exceeded the contract’s safe numeric range. |
+| Governance | 60 | `ExecutionFailed` | The treasury payment for this proposal failed. |
+| Governance | 61 | `InvalidTreasuryAmount` | The treasury payment amount is not valid. |
+| Governance | 62 | `InvalidRecipient` | The treasury payment recipient is not valid. |
+| Token | 20 | `InvalidAmount` | The token transfer amount is invalid or non-positive. |
+| Token | 22 | `AllowanceExceeded` | The spender’s allowance is insufficient for the requested transfer. |
 
-export function parseContractError(err: unknown): string {
-  const code = (err as any)?.code ?? (err as any)?.result?.error?.code;
-  return CONTRACT_ERRORS[code]?.message ?? "An unexpected contract error occurred.";
-}
-```
+CI runs `node scripts/check_error_docs.js`, which fails if a variant or code in either
+contract's `types.rs` is missing from, or differs from, this document or `errors.ts`.
 
 ---
 
