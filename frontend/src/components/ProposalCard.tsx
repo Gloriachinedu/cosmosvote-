@@ -226,13 +226,13 @@ export function ProposalCard({ proposal: p, decimals, onClick }: Props) {
       tabIndex={0}
       role="button"
       aria-label={t('proposal.cardAriaLabel', { id: String(p.id), title: p.title })}
+      className="motion-card"
       style={{
         border: `1px solid ${color}`,
         borderRadius: 8,
         padding: '1rem',
         cursor: 'pointer',
         background: 'var(--bg-card)',
-        transition: 'box-shadow 0.15s, border-color 0.15s',
         outline: 'none',
         position: 'relative',
         ...style,
@@ -335,12 +335,12 @@ export function ProposalCard({ proposal: p, decimals, onClick }: Props) {
       {/* Quorum progress bar */}
       <div style={{ background: 'var(--border-color)', borderRadius: 4, height: 6 }}>
         <div
+          className="motion-progress"
           style={{
             background: color,
             width: `${pct}%`,
             height: '100%',
             borderRadius: 4,
-            transition: 'width 0.3s',
           }}
         />
       </div>

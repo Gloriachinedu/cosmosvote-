@@ -602,12 +602,6 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
     marginTop: '0.25rem',
   };
 
-  const successTransition: React.CSSProperties = reduceMotion
-    ? {}
-    : {
-        animation: 'cp-success-fade-in 320ms ease-out both',
-      };
-
   return (
     <div
       style={{
@@ -636,16 +630,8 @@ export function CreateProposalForm({ walletAddress, onSuccess, onCancel }: Props
         }}
         onClick={e => e.stopPropagation()}
       >
-        {!reduceMotion && (
-          <style>{`
-            @keyframes cp-success-fade-in {
-              from { opacity: 0; transform: translateY(8px); }
-              to { opacity: 1; transform: translateY(0); }
-            }
-          `}</style>
-        )}
         {createdProposalId !== null ? (
-          <div style={successTransition} aria-live="polite">
+          <div className="motion-fade-in" aria-live="polite">
             {/* Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
               <h2 style={{ margin: 0, fontSize: '1.25rem', color: '#15803d' }}>✅ Proposal created</h2>

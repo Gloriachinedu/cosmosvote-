@@ -226,12 +226,12 @@ function TurnoutBarChart({
               aria-label={`${d.title}: ${d.pct}%`}
             >
               <div
+                className="motion-progress"
                 style={{
                   width: `${d.pct}%`,
                   height: '100%',
                   background: COLORS.bar,
                   borderRadius: 4,
-                  transition: 'width 0.4s',
                 }}
               />
             </div>

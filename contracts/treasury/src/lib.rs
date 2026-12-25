@@ -2,6 +2,8 @@
 //!
 //! Holds XLM and tokens on behalf of the DAO. The governance contract
 //! calls `disburse` to execute a TreasuryAction from a passed proposal.
+//!
+//! Design rationale: `docs/adr/ADR-009-treasury-contract.md`.
 
 #![no_std]
 
