@@ -10,12 +10,20 @@ on:
 
 jobs:
   deploy:
-    name: Build & Deploy to S3 + CloudFront
+    name: Build & Canary Deploy to S3 + CloudFront
     runs-on: ubuntu-latest
     environment: production
     permissions:
       id-token: write
       contents: read
+
+    env:
+      CANARY_WEIGHT: "5"
+      STABLE_WEIGHT: "95"
+      CANARY_BUCKET: ${{ secrets.S3_CANARY_BUCKET }}
+      STABLE_BUCKET: ${{ secrets.S3_BUCKET }}
+      DISTRIBUTION_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
+      ORIGIN_GROUP_ID: ${{ secrets.CLOUDFRONT_ORIGIN_GROUP_ID }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -49,17 +57,66 @@ jobs:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
 
-      - name: Sync to S3
+      - name: Sync new build to canary S3 bucket
         run: |
-          aws s3 sync frontend/dist/ s3://${{ secrets.S3_BUCKET }} \
+          aws s3 sync frontend/dist/ s3://$CANARY_BUCKET \
             --delete \
             --cache-control "public,max-age=31536000,immutable" \
             --exclude "index.html"
-          aws s3 cp frontend/dist/index.html s3://${{ secrets.S3_BUCKET }}/index.html \
+          aws s3 cp frontend/dist/index.html s3://$CANARY_BUCKET/index.html \
             --cache-control "no-cache,no-store,must-revalidate"
 
-      - name: Invalidate CloudFront cache
+      - name: Invalidate canary origin cache
         run: |
           aws cloudfront create-invalidation \
-            --distribution-id ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }} \
+            --distribution-id $DISTRIBUTION_ID \
+            --paths "/*"
+
+      - name: Shift 5% of traffic to canary
+        run: |
+          aws cloudfront update-origin-group \
+            --id "$ORIGIN_GROUP_ID" \
+            --origin-group-config "$(aws cloudfront get-origin-group --id "$ORIGIN_GROUP_ID" --query 'OriginGroup.OriginGroupConfig' --output json | jq --argjson canary "$CANARY_WEIGHT" --argjson stable "$STABLE_WEIGHT" '.Members[0].OriginId |= . | .Members[0].OriginId as $c | .Members[1].OriginId as $s | .Members = [{"OriginId": $c, "Weight": $canary}, {"OriginId": $s, "Weight": $stable}]')"
+
+      - name: Smoke test canary
+        id: canary_smoke
+        env:
+          CANARY_URL: ${{ vars.CANARY_SMOKE_TEST_URL || format('https://{0}', secrets.CLOUDFRONT_DOMAIN) }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 10); do
+            if curl -fsS --max-time 10 "$CANARY_URL" > /dev/null; then
+              echo "Canary smoke test passed"
+              exit 0
+            fi
+            echo "Attempt $i failed, retrying..."
+            sleep 5
+          done
+          echo "Canary smoke test failed" >&2
+          exit 1
+
+      - name: Promote canary to 100% traffic
+        if: success()
+        run: |
+          aws cloudfront update-origin-group \
+            --id "$ORIGIN_GROUP_ID" \
+            --origin-group-config "$(aws cloudfront get-origin-group --id "$ORIGIN_GROUP_ID" --query 'OriginGroup.OriginGroupConfig' --output json | jq '.Members = [{"OriginId": .Members[0].OriginId, "Weight": 100}, {"OriginId": .Members[1].OriginId, "Weight": 0}]')"
+          aws s3 sync frontend/dist/ s3://$STABLE_BUCKET \
+            --delete \
+            --cache-control "public,max-age=31536000,immutable" \
+            --exclude "index.html"
+          aws s3 cp frontend/dist/index.html s3://$STABLE_BUCKET/index.html \
+            --cache-control "no-cache,no-store,must-revalidate"
+          aws cloudfront create-invalidation \
+            --distribution-id $DISTRIBUTION_ID \
+            --paths "/*"
+
+      - name: Rollback canary on failure
+        if: failure() && steps.canary_smoke.outcome == 'failure'
+        run: |
+          aws cloudfront update-origin-group \
+            --id "$ORIGIN_GROUP_ID" \
+            --origin-group-config "$(aws cloudfront get-origin-group --id "$ORIGIN_GROUP_ID" --query 'OriginGroup.OriginGroupConfig' --output json | jq '.Members = [{"OriginId": .Members[0].OriginId, "Weight": 0}, {"OriginId": .Members[1].OriginId, "Weight": 100}]')"
+          aws cloudfront create-invalidation \
+            --distribution-id $DISTRIBUTION_ID \
             --paths "/*"

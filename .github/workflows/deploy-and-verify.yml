@@ -213,7 +213,125 @@ jobs:
           retention-days: 30
 
   # ---------------------------------------------------------------------------
-  # 4. Incident report → Slack
+  # 4. Deployment outcome notification (Slack / Discord webhook)
+  # ---------------------------------------------------------------------------
+  deploy-notify:
+    name: Notify Deployment Outcome
+    needs: [deploy, health-check, rollback]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send deployment outcome notification
+        env:
+          DEPLOY_NOTIFY_WEBHOOK: ${{ secrets.DEPLOY_NOTIFY_WEBHOOK }}
+          DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment || 'production' }}
+          DEPLOYER: ${{ github.actor }}
+          COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          HEALTH_RESULT: ${{ needs.health-check.result }}
+          ROLLBACK_RESULT: ${{ needs.rollback.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [[ -z "${DEPLOY_NOTIFY_WEBHOOK}" ]]; then
+            echo "DEPLOY_NOTIFY_WEBHOOK secret is not set; skipping deployment notification."
+            exit 0
+          fi
+
+          # Overall status: success only when deploy and health-check succeeded
+          # and no rollback was triggered.
+          if [[ "${DEPLOY_RESULT}" == "success" && "${HEALTH_RESULT}" == "success" && "${ROLLBACK_RESULT}" == "skipped" ]]; then
+            STATUS="success"
+          else
+            STATUS="failure"
+          fi
+
+          if [[ "${STATUS}" == "success" ]]; then
+            TITLE="✅ Deployment succeeded"
+            COLOR=3066993
+            URGENT=false
+          else
+            TITLE="🚨 URGENT: Deployment failed"
+            COLOR=15158332
+            URGENT=true
+          fi
+
+          IS_DISCORD=false
+          if [[ "${DEPLOY_NOTIFY_WEBHOOK}" == *discord.com* || "${DEPLOY_NOTIFY_WEBHOOK}" == *discordapp.com* ]]; then
+            IS_DISCORD=true
+          fi
+
+          if [[ "${IS_DISCORD}" == "true" ]]; then
+            if [[ "${URGENT}" == "true" ]]; then
+              CONTENT="@here ${TITLE} — env: ${DEPLOY_ENVIRONMENT}, deployer: ${DEPLOYER}, commit: ${COMMIT_SHA}"
+            else
+              CONTENT="${TITLE} — env: ${DEPLOY_ENVIRONMENT}, deployer: ${DEPLOYER}, commit: ${COMMIT_SHA}"
+            fi
+            PAYLOAD=$(jq -n \
+              --arg content "${CONTENT}" \
+              --arg title "${TITLE}" \
+              --arg env "${DEPLOY_ENVIRONMENT}" \
+              --arg deployer "${DEPLOYER}" \
+              --arg sha "${COMMIT_SHA}" \
+              --arg status "${STATUS}" \
+              --arg run_url "${RUN_URL}" \
+              --argjson color "${COLOR}" \
+              '{
+                content: $content,
+                embeds: [{
+                  title: $title,
+                  color: $color,
+                  fields: [
+                    { name: "Environment", value: $env, inline: true },
+                    { name: "Deployer", value: $deployer, inline: true },
+                    { name: "Commit", value: $sha, inline: true },
+                    { name: "Status", value: $status, inline: true },
+                    { name: "Run", value: $run_url, inline: false }
+                  ]
+                }]
+              }')
+          else
+            PAYLOAD=$(jq -n \
+              --arg title "${TITLE}" \
+              --arg env "${DEPLOY_ENVIRONMENT}" \
+              --arg deployer "${DEPLOYER}" \
+              --arg sha "${COMMIT_SHA}" \
+              --arg status "${STATUS}" \
+              --arg run_url "${RUN_URL}" \
+              --arg run_number "${RUN_NUMBER}" \
+              --arg repository "${REPOSITORY}" \
+              --argjson color "${COLOR}" \
+              '{
+                attachments: [{
+                  color: (if $color == 3066993 then "good" else "danger" end),
+                  blocks: [
+                    { type: "header", text: { type: "plain_text", text: $title } },
+                    { type: "section", fields: [
+                      { type: "mrkdwn", text: ("*Environment:*\n" + $env) },
+                      { type: "mrkdwn", text: ("*Deployer:*\n" + $deployer) },
+                      { type: "mrkdwn", text: ("*Commit:*\n" + $sha) },
+                      { type: "mrkdwn", text: ("*Status:*\n" + $status) },
+                      { type: "mrkdwn", text: ("*Run:*\n<" + $run_url + "|#" + $run_number + ">") },
+                      { type: "mrkdwn", text: ("*Repository:*\n" + $repository) }
+                    ] }
+                  ]
+                }]
+              }')
+          fi
+
+          HTTP_CODE=$(curl -sS -o /tmp/deploy_notify_response.txt -w "%{http_code}" \
+            -H "Content-Type: application/json" \
+            -X POST -d "${PAYLOAD}" "${DEPLOY_NOTIFY_WEBHOOK}")
+          echo "Webhook responded with HTTP ${HTTP_CODE}"
+          if [[ "${HTTP_CODE}" -lt 200 || "${HTTP_CODE}" -ge 300 ]]; then
+            echo "::warning::Deployment notification webhook returned HTTP ${HTTP_CODE}"
+            cat /tmp/deploy_notify_response.txt || true
+          fi
+
+  # ---------------------------------------------------------------------------
+  # 5. Incident report → Slack
   # ---------------------------------------------------------------------------
   incident-report:
     name: Post Incident Report to Slack
