@@ -703,7 +703,6 @@ jobs:
         run: cargo build --release --target wasm32-unknown-unknown
       - name: Check WASM size against baseline
         run: bash scripts/test_wasm.sh --check-size
-=======
 
   # ─── Failure Notification ──────────────────────────────────────────────────
   # Sends a Slack/Discord alert when any CI job fails on main or develop.
