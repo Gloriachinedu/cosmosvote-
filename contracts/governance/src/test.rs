@@ -1947,6 +1947,64 @@ fn test_proposal_count_query() {
     assert_eq!(gov.proposal_count(), 3u64);
 }
 
+/// Issue #556: concurrent proposal creation by multiple proposers.
+///
+/// Simulates 5 distinct proposers creating proposals in rapid sequence and
+/// verifies that unique sequential IDs are assigned, that `ProposalCount`
+/// reflects all creations, and that `ActiveProposalCount` matches the number
+/// of active proposals.
+#[test]
+fn test_concurrent_proposal_creation_multiple_proposers() {
+    let env = Env::default();
+    let (gov, token, admin, _, _) = setup(&env);
+
+    // Create 5 distinct proposers, each funded before any proposal is created
+    // so that every snapshot captures the proposer's balance.
+    let mut proposers = soroban_sdk::Vec::new(&env);
+    for _ in 0..5 {
+        let proposer = Address::generate(&env);
+        token.mint(&admin, &proposer, &1_000_000i128);
+        proposers.push_back(proposer);
+    }
+
+    // Rapid sequence: each proposer creates a proposal back-to-back.
+    let mut ids = soroban_sdk::Vec::new(&env);
+    for i in 0..5u32 {
+        let proposer = proposers.get(i).unwrap();
+        let id = gov.create_proposal(
+            &proposer,
+            &String::from_str(&env, "Concurrent Proposal"),
+            &String::from_str(&env, "Created in rapid sequence by a distinct proposer"),
+            &1_000_000i128,
+            &604_800u64,
+            &None,
+            &None,
+        );
+        ids.push_back(id);
+    }
+
+    // IDs must be unique and sequential (0..5).
+    for i in 0..5u32 {
+        assert_eq!(ids.get(i).unwrap(), i as u64, "proposal IDs must be sequential");
+    }
+
+    // ProposalCount must equal the number of created proposals.
+    assert_eq!(gov.proposal_count(), 5u64);
+
+    // ActiveProposalCount must equal the number of active proposals.
+    let active = gov.get_proposals_by_state(&ProposalState::Active, &0, &20);
+    assert_eq!(active.len(), 5u32, "all 5 proposals should be active");
+
+    // Each proposal must be retrievable and owned by its respective proposer.
+    for i in 0..5u32 {
+        let id = ids.get(i).unwrap();
+        let proposal = gov.get_proposal(&id);
+        assert_eq!(proposal.id, id);
+        assert_eq!(proposal.proposer, proposers.get(i).unwrap());
+        assert_eq!(proposal.state, ProposalState::Active);
+    }
+}
+
 /// Issue #443: get_config() exposes all governance parameters.
 #[test]
 fn test_get_config_returns_all_governance_params() {

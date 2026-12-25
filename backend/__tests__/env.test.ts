@@ -204,3 +204,66 @@ describe('loadEnv faucet secret source validation', () => {
     expect(exitSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('logger pino redaction', () => {
+  const SECRETS = {
+    secretKey: 'SECRET_KEY_VALUE_1234567890',
+    mnemonic: 'alpha beta gamma delta epsilon zeta eta theta',
+    privateKey: 'PRIVATE_KEY_VALUE_0987654321',
+    FAUCET_SECRET_KEY: 'FAUCET_SECRET_VALUE_ABCDEF',
+  };
+
+  function captureLogs(fn: (logger: any) => void): string {
+    const chunks: string[] = [];
+    const writeSpy = jest
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(((chunk: any) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as never);
+    try {
+      jest.resetModules();
+      const { logger } = require('../src/logger') as typeof import('../src/logger');
+      fn(logger);
+    } finally {
+      writeSpy.mockRestore();
+    }
+    return chunks.join('');
+  }
+
+  it('redacts top-level secret fields in log output', () => {
+    const output = captureLogs((logger) => {
+      logger.info({ ...SECRETS }, 'top-level secrets');
+    });
+
+    expect(output).toContain('[Redacted]');
+    for (const value of Object.values(SECRETS)) {
+      expect(output).not.toContain(value);
+    }
+  });
+
+  it('redacts nested secret fields in log output', () => {
+    const output = captureLogs((logger) => {
+      logger.info(
+        {
+          keypair: {
+            secretKey: SECRETS.secretKey,
+            privateKey: SECRETS.privateKey,
+          },
+          wallet: {
+            mnemonic: SECRETS.mnemonic,
+          },
+          env: {
+            FAUCET_SECRET_KEY: SECRETS.FAUCET_SECRET_KEY,
+          },
+        },
+        'nested secrets',
+      );
+    });
+
+    expect(output).toContain('[Redacted]');
+    for (const value of Object.values(SECRETS)) {
+      expect(output).not.toContain(value);
+    }
+  });
+});
