@@ -11,7 +11,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ACTIVE_NETWORK } from '../config';
 import { useI18n } from '../i18n/I18nContext';
+import { useWalletStore } from '../store/walletStore';
 import { formatTokenAmount, maskAddress } from '../utils';
+import { ConfirmModal } from './ConfirmModal';
 import styles from './Header.module.css';
 
 interface HeaderProps {
@@ -21,6 +23,8 @@ interface HeaderProps {
   tokenBalance: bigint | null;
   /** Token decimal places */
   decimals: number;
+  /** Whether the token balance is still loading */
+  balanceLoading?: boolean;
   /** Called when the user requests wallet connect */
   onConnect: () => void;
   /** Called when the user disconnects the wallet */
@@ -44,6 +48,7 @@ export function Header({
   walletAddress,
   tokenBalance,
   decimals,
+  balanceLoading = false,
   onConnect,
   onDisconnect,
   theme,
@@ -54,8 +59,36 @@ export function Header({
   const resolvedConnectLabel = connectLabel ?? t('header.connectWallet');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showFullAddress, setShowFullAddress] = useState(false);
+  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const hamburgerRef = useRef<HTMLButtonElement>(null);
+  const hasDraft = useWalletStore((state) => state.hasDraft);
+
+  // Request disconnect: confirm first if an unsaved draft exists
+  const handleDisconnectRequest = () => {
+    if (hasDraft) {
+      setConfirmDisconnectOpen(true);
+    } else {
+      onDisconnect();
+    }
+  };
+
+  const handleConfirmDisconnect = () => {
+    setConfirmDisconnectOpen(false);
+    onDisconnect();
+  };
+
+  // Close confirmation modal on Escape key (document-level fallback)
+  useEffect(() => {
+    if (!confirmDisconnectOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmDisconnectOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [confirmDisconnectOpen]);
 
   // Close menu on Escape key
   useEffect(() => {
@@ -160,13 +193,22 @@ export function Header({
             >
               {showFullAddress ? walletAddress : maskAddress(walletAddress)}
             </button>
-            {tokenBalance !== null && (
-              <span className={styles.balance}>
-                {formatTokenAmount(tokenBalance, decimals)}
-              </span>
+            {balanceLoading ? (
+              <span
+                className={styles.balanceSkeleton}
+                role="status"
+                aria-busy="true"
+                aria-label={t('header.loadingBalance')}
+              />
+            ) : (
+              tokenBalance !== null && (
+                <span className={styles.balance}>
+                  {formatTokenAmount(tokenBalance, decimals)}
+                </span>
+              )
             )}
             <button
-              onClick={onDisconnect}
+              onClick={handleDisconnectRequest}
               className={styles.disconnectBtn}
               aria-label={t('header.disconnectWallet')}
             >
@@ -226,13 +268,22 @@ export function Header({
               <span className={styles.mobileAddress}>
                 {maskAddress(walletAddress)}
               </span>
-              {tokenBalance !== null && (
-                <span className={styles.balance}>
-                  {formatTokenAmount(tokenBalance, decimals)}
-                </span>
+              {balanceLoading ? (
+                <span
+                  className={styles.balanceSkeleton}
+                  role="status"
+                  aria-busy="true"
+                  aria-label={t('header.loadingBalance')}
+                />
+              ) : (
+                tokenBalance !== null && (
+                  <span className={styles.balance}>
+                    {formatTokenAmount(tokenBalance, decimals)}
+                  </span>
+                )
               )}
               <button
-                onClick={() => { onDisconnect(); setMenuOpen(false); }}
+                onClick={() => { handleDisconnectRequest(); setMenuOpen(false); }}
                 className={styles.disconnectBtn}
               >
                 {t('header.disconnect')}
@@ -248,6 +299,17 @@ export function Header({
           )}
         </div>
       </div>
+
+      {/* ── Disconnect confirmation modal ── */}
+      {confirmDisconnectOpen && (
+        <ConfirmModal
+          title="Disconnect wallet"
+          message="Disconnecting will discard your unsaved draft"
+          confirmLabel="Disconnect"
+          onConfirm={handleConfirmDisconnect}
+          onCancel={() => setConfirmDisconnectOpen(false)}
+        />
+      )}
     </header>
   );
 }

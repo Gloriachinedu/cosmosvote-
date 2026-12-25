@@ -222,6 +222,7 @@ export function NotificationPreferences({ walletAddress }: Props) {
                   aria-checked={prefs[event]}
                   aria-label={`${PREF_LABELS[event]} notifications ${prefs[event] ? 'on' : 'off'}`}
                   onClick={() => handleToggle(event)}
+                  className="motion-toggle-track"
                   style={{
                     width: 40,
                     height: 22,
@@ -230,13 +231,13 @@ export function NotificationPreferences({ walletAddress }: Props) {
                     background: prefs[event] ? '#2563eb' : '#d1d5db',
                     cursor: 'pointer',
                     position: 'relative',
-                    transition: 'background 0.2s',
                     flexShrink: 0,
                     padding: 0,
                   }}
                 >
                   <span
                     aria-hidden="true"
+                    className="motion-toggle-thumb"
                     style={{
                       position: 'absolute',
                       top: 3,
@@ -245,7 +246,6 @@ export function NotificationPreferences({ walletAddress }: Props) {
                       height: 16,
                       borderRadius: '50%',
                       background: '#fff',
-                      transition: 'left 0.2s',
                       boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
                     }}
                   />

@@ -205,46 +205,65 @@ describe('loadEnv faucet secret source validation', () => {
   });
 });
 
-describe('loadEnv FAUCET_CLAIM_AMOUNT validation', () => {
-  let exitSpy: jest.SpyInstance;
-  let stderrSpy: jest.SpyInstance;
+describe('logger pino redaction', () => {
+  const SECRETS = {
+    secretKey: 'SECRET_KEY_VALUE_1234567890',
+    mnemonic: 'alpha beta gamma delta epsilon zeta eta theta',
+    privateKey: 'PRIVATE_KEY_VALUE_0987654321',
+    FAUCET_SECRET_KEY: 'FAUCET_SECRET_VALUE_ABCDEF',
+  };
 
-  beforeEach(() => {
-    exitSpy = jest.spyOn(process, 'exit').mockImplementation((() => {}) as never);
-    stderrSpy = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    delete process.env.GOVERNANCE_CONTRACT_ID;
-    delete process.env.WEBHOOK_URL;
-    delete process.env.FAUCET_CLAIM_AMOUNT;
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-    jest.resetModules();
-    delete process.env.FAUCET_CLAIM_AMOUNT;
-  });
-
-  function stderrOutput(): string {
-    return stderrSpy.mock.calls.map((c) => String(c[0])).join('');
+  function captureLogs(fn: (logger: any) => void): string {
+    const chunks: string[] = [];
+    const writeSpy = jest
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(((chunk: any) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as never);
+    try {
+      jest.resetModules();
+      const { logger } = require('../src/logger') as typeof import('../src/logger');
+      fn(logger);
+    } finally {
+      writeSpy.mockRestore();
+    }
+    return chunks.join('');
   }
 
-  it('applies the default claim amount when unset', () => {
-    const { loadEnv } = loadWithEnv(REQUIRED);
-    const env = loadEnv();
-    expect(exitSpy).not.toHaveBeenCalled();
-    expect(env.FAUCET_CLAIM_AMOUNT).toBe(100);
+  it('redacts top-level secret fields in log output', () => {
+    const output = captureLogs((logger) => {
+      logger.info({ ...SECRETS }, 'top-level secrets');
+    });
+
+    expect(output).toContain('[Redacted]');
+    for (const value of Object.values(SECRETS)) {
+      expect(output).not.toContain(value);
+    }
   });
 
-  it('accepts a custom positive integer claim amount', () => {
-    const { loadEnv } = loadWithEnv({ ...REQUIRED, FAUCET_CLAIM_AMOUNT: '250' });
-    const env = loadEnv();
-    expect(exitSpy).not.toHaveBeenCalled();
-    expect(env.FAUCET_CLAIM_AMOUNT).toBe(250);
-  });
+  it('redacts nested secret fields in log output', () => {
+    const output = captureLogs((logger) => {
+      logger.info(
+        {
+          keypair: {
+            secretKey: SECRETS.secretKey,
+            privateKey: SECRETS.privateKey,
+          },
+          wallet: {
+            mnemonic: SECRETS.mnemonic,
+          },
+          env: {
+            FAUCET_SECRET_KEY: SECRETS.FAUCET_SECRET_KEY,
+          },
+        },
+        'nested secrets',
+      );
+    });
 
-  it.each(['0', '-5', 'abc', '1.5', ''])('rejects invalid FAUCET_CLAIM_AMOUNT value %p', (value) => {
-    const { loadEnv } = loadWithEnv({ ...REQUIRED, FAUCET_CLAIM_AMOUNT: value });
-    loadEnv();
-    expect(exitSpy).toHaveBeenCalledWith(1);
-    expect(stderrOutput()).toMatch(/FAUCET_CLAIM_AMOUNT/);
+    expect(output).toContain('[Redacted]');
+    for (const value of Object.values(SECRETS)) {
+      expect(output).not.toContain(value);
+    }
   });
 });

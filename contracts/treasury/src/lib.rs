@@ -2,6 +2,8 @@
 //!
 //! Holds XLM and tokens on behalf of the DAO. The governance contract
 //! calls `disburse` to execute a TreasuryAction from a passed proposal.
+//!
+//! Design rationale: `docs/adr/ADR-009-treasury-contract.md`.
 
 #![no_std]
 
@@ -42,6 +44,10 @@ pub struct Disbursed {
 #[derive(Clone)]
 enum DataKey {
     Governance,
+    /// Set of proposal ids already disbursed. Used as a reentrancy / replay
+    /// guard: the flag is written *before* any external token call so a
+    /// re-entrant `disburse` for the same proposal cannot double-spend.
+    Disbursed(u64),
 }
 
 // ---------------------------------------------------------------------------
@@ -79,6 +85,22 @@ impl TreasuryContract {
     ///
     /// `proposal_id` identifies the governance proposal that authorised this
     /// disbursement and is included in the emitted `Disbursed` event.
+    ///
+    /// # Reentrancy (checks-effects-interactions)
+    ///
+    /// This function makes cross-contract calls to the native Stellar asset
+    /// contract or to an arbitrary SEP-41 token contract. Soroban's execution
+    /// model already mitigates classic reentrancy: a contract cannot re-enter
+    /// itself while it is on the call stack (the host rejects recursive
+    /// invocations of the same contract), and any panic rolls back the entire
+    /// transaction atomically. Nevertheless, we follow
+    /// checks-effects-interactions explicitly:
+    ///
+    /// 1. Checks: governance auth, recipient and amount validation.
+    /// 2. Effects: the `Disbursed(proposal_id)` flag is persisted *before* the
+    ///    external token call, so a malicious token contract that calls back
+    ///    into `disburse` for the same proposal is rejected.
+    /// 3. Interactions: the token transfer and the event emission happen last.
     pub fn disburse(env: Env, action: TreasuryAction, proposal_id: u64) {
         let governance: Address = env.storage().instance().get(&DataKey::Governance).unwrap();
         governance.require_auth();
@@ -92,6 +114,16 @@ impl TreasuryContract {
             panic!("invalid treasury amount");
         }
 
+        // Effect (replay / reentrancy guard): record the disbursement before
+        // any external call. A re-entrant call for the same proposal will see
+        // this flag and panic.
+        let key = DataKey::Disbursed(proposal_id);
+        if env.storage().persistent().has(&key) {
+            panic!("proposal already disbursed");
+        }
+        env.storage().persistent().set(&key, &true);
+
+        // Interaction: external token transfer.
         match action.asset.clone() {
             Asset::Native => {
                 let client = token::StellarAssetClient::new(&env, &env.current_contract_address());
@@ -135,6 +167,11 @@ impl TreasuryContract {
     /// Return the governance address.
     pub fn governance(env: Env) -> Address {
         env.storage().instance().get(&DataKey::Governance).unwrap()
+    }
+
+    /// Return `true` if the given proposal id has already been disbursed.
+    pub fn is_disbursed(env: Env, proposal_id: u64) -> bool {
+        env.storage().persistent().has(&DataKey::Disbursed(proposal_id))
     }
 }
 
@@ -753,6 +790,49 @@ mod test {
         token.mint(&admin, &treasury_id, &1_234i128);
 
         assert_eq!(treasury.balance(&Asset::Token(token_id.clone())), 1_234i128);
+    }
+
+    // -----------------------------------------------------------------------
+    // reentrancy / replay guard
+    // -----------------------------------------------------------------------
+
+    /// A proposal id may only be disbursed once; a second call must panic.
+    #[test]
+    #[should_panic(expected = "proposal already disbursed")]
+    fn test_disburse_same_proposal_twice_panics() {
+        use cosmosvote_token::{TokenContract, TokenContractClient};
+
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let governance = Address::generate(&env);
+        let recipient = Address::generate(&env);
+
+        let token_id = env.register(TokenContract, ());
+        let token = TokenContractClient::new(&env, &token_id);
+        token.initialize(
+            &admin,
+            &1_000_000i128,
+            &soroban_sdk::String::from_str(&env, "CosmosVote"),
+            &soroban_sdk::String::from_str(&env, "VOTE"),
+            &7u32,
+        );
+
+        let treasury_id = env.register(TreasuryContract, ());
+        let treasury = TreasuryContractClient::new(&env, &treasury_id);
+        treasury.initialize(&governance);
+        token.mint(&admin, &treasury_id, &1_000i128);
+
+        let action = TreasuryAction {
+            recipient: recipient.clone(),
+            amount: 100i128,
+            asset: Asset::Token(token_id.clone()),
+        };
+        treasury.disburse(&action, &77u64);
+        assert!(treasury.is_disbursed(&77u64));
+        // Second call for the same proposal must be rejected.
+        treasury.disburse(&action, &77u64);
     }
 
     /// `balance()` for `Asset::Native` must read the native XLM balance of the

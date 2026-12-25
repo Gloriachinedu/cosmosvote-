@@ -64,7 +64,6 @@ const ProposalSkeleton: React.FC<ProposalSkeletonProps> = ({ count = 3, classNam
             rgba(255, 255, 255, 0.06) 63%
           );
           background-size: 400% 100%;
-          animation: proposal-skeleton-shimmer 1.4s ease infinite;
         }
 
         .proposal-skeleton-line--title {
@@ -110,10 +109,16 @@ const ProposalSkeleton: React.FC<ProposalSkeletonProps> = ({ count = 3, classNam
           }
         }
 
+        @media (prefers-reduced-motion: no-preference) {
+          .proposal-skeleton-line,
+          .proposal-skeleton-badge {
+            animation: proposal-skeleton-shimmer 1.4s ease infinite;
+          }
+        }
+
         @media (prefers-reduced-motion: reduce) {
           .proposal-skeleton-line,
           .proposal-skeleton-badge {
-            animation: none;
             background: rgba(255, 255, 255, 0.08);
           }
         }

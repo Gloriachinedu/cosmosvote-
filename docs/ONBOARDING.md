@@ -4,6 +4,9 @@ Welcome to CosmosVote! This guide takes you from a fresh checkout to running
 the project's checks and making a first contribution. You do not need prior
 Stellar or Soroban experience to run the tests or work on most issues.
 
+Running a DAO rather than contributing code? See the
+[DAO Operator Guide](./operator-guide.md).
+
 ## Prerequisites
 
 Required for contract development and the standard checks:

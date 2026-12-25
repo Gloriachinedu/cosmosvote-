@@ -66,6 +66,18 @@ export const activeSubscriptions = new Gauge({
   registers: [registry],
 });
 
+/**
+ * Total number of Content Security Policy violation reports received.
+ * Labeled by the violated directive and the report disposition
+ * (e.g. "enforce" or "report") so operators can break down violations.
+ */
+export const cspViolationsTotal = new Counter({
+  name: 'csp_violations_total',
+  help: 'Total number of Content Security Policy violation reports received.',
+  labelNames: ['violated_directive', 'disposition'] as const,
+  registers: [registry],
+});
+
 // ── HTTP handler ────────────────────────────────────────────────────────────
 
 /**
