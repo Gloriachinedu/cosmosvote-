@@ -61,7 +61,6 @@ async function copyToClipboard(text: string): Promise<boolean> {
     return false;
   }
 }
-=======
 
 interface Props {
   proposal: Proposal;
@@ -353,18 +352,26 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
 
   // Submit the cancellation only after explicit confirmation — Issue #384
   async function handleConfirmCancel() {
-    await cancelProposal(Number(p.id), cancelReason);
+    const safeReason = sanitizeWalletMessage(cancelReason);
+    await cancelProposal(Number(p.id), safeReason);
     closeCancelConfirm();
   }
 
   // Submit a vote via the connected wallet. Signs and broadcasts a real Soroban transaction.
   async function handleVote(voteInput: VoteInput) {
-    if (!canVote || !walletAddress) return;
+    // Guard against duplicate submissions while a vote is already in flight.
+    if (isVoting || !canVote || !walletAddress) return;
     setIsVoting(true);
     setVoteError(null);
     setVoteConfirmation(null);
     try {
-      const txHash = await castVote(walletAddress, Number(p.id), voteInput, signTransaction);
+      // Sanitize choice labels before they are passed to the contract call so
+      // user-generated content cannot inject misleading text into wallet prompts.
+      const safeVoteInput: VoteInput =
+        typeof voteInput === 'object' && 'choice' in voteInput
+          ? { choice: voteInput.choice }
+          : voteInput;
+      const txHash = await castVote(walletAddress, Number(p.id), safeVoteInput, signTransaction);
       setHasVoted(true);
       const voteLabel =
         typeof voteInput === 'object' && 'choice' in voteInput
@@ -379,11 +386,24 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
       // Refresh the header token balance so it reflects the post-vote state.
       void refreshBalance();
     } catch (e) {
-      setVoteError(
-        t('proposalDetail.voteFailed', {
-          error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
-        }),
-      );
+      // Wallet rejection (user cancelled signing) or any other signing failure.
+      const isRejection =
+        e instanceof Error &&
+        (e.name === 'UserRejectedError' ||
+          /user rejected|rejected by user|cancelled|canceled/i.test(e.message));
+      if (isRejection) {
+        setVoteError(
+          t('proposalDetail.voteRejected', {
+            error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
+          }),
+        );
+      } else {
+        setVoteError(
+          t('proposalDetail.voteFailed', {
+            error: e instanceof Error ? e.message : t('proposalDetail.unknownError'),
+          }),
+        );
+      }
     } finally {
       setIsVoting(false);
     }
@@ -406,8 +426,6 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
         style={{ background: '#fff', borderRadius: 12, padding: '2rem', maxWidth: 600, width: '90%', maxHeight: '80vh', overflowY: 'auto' }}
         onClick={e => e.stopPropagation()}
       >
-        {/* Skeleton pulse animation */}
-        <style>{`@keyframes pulse{0%,100%{background-position:100% 50%}50%{background-position:0% 50%}}`}</style>
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1rem' }}>
           <h2 id="proposal-dialog-title" style={{ margin: 0 }}>
@@ -428,10 +446,10 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
         <AriaLive polite={tallyAnnouncement} />
 
         {/* Discussion link — shown only when discussion_url is a valid HTTPS URL */}
-        {p.discussion_url && /^https:\/\/.+/.test(p.discussion_url) && (
+        {p.discussion_url && /^https:\/\/.+/.test(sanitizeWalletMessage(p.discussion_url)) && (
           <p className="no-print" style={{ marginBottom: '1rem' }}>
             <a
-              href={p.discussion_url}
+              href={sanitizeWalletMessage(p.discussion_url)}
               target="_blank"
               rel="noopener noreferrer"
               style={{
@@ -606,13 +624,11 @@ export function ProposalDetail({ proposal: p, decimals, walletAddress, adminAddr
                     {[100, 80].map(w => (
                       <div
                         key={w}
+                        className="motion-skeleton-line"
                         style={{
                           height: 12,
                           width: `${w}%`,
-                          background: 'linear-gradient(90deg,#e0e7ff 25%,#c7d2fe 50%,#e0e7ff 75%)',
-                          backgroundSize: '200% 100%',
                           borderRadius: 4,
-                          animation: 'pulse 1.4s ease-in-out infinite',
                         }}
                       />
                     ))}

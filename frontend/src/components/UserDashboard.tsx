@@ -3,6 +3,7 @@ import type { Proposal, VoteRecord } from '../types';
 import { formatTokenAmount } from '../utils';
 import { DelegationPanel } from './DelegationPanel';
 import { ErrorBoundary } from './ErrorBoundary';
+import { MyVotes } from './MyVotes';
 import { NotificationPreferences } from './NotificationPreferences';
 
 interface Props {
@@ -294,6 +295,9 @@ export function UserDashboard({
           🔔 You have {unvoted.length} active proposal{unvoted.length > 1 ? 's' : ''} you haven't voted on yet.
         </div>
       )}
+
+      {/* Vote history */}
+      <MyVotes walletAddress={walletAddress} votedMap={votedMap} proposals={proposals} loading={loadingVotes} />
 
       {/* Delegation management */}
       <ErrorBoundary><DelegationPanel walletAddress={walletAddress} /></ErrorBoundary>

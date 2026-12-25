@@ -15,6 +15,25 @@ The following fields are sanitized before being shown in a wallet or placed in a
 - Proposal descriptions used in wallet prompts
 - Any other consumer-supplied string that is passed to a wallet display or wallet payload
 
+## Field inventory
+
+Every user-generated string field that is passed to a contract call (or embedded in a wallet payload) is listed below, together with where it is sanitized and the maximum length applied. All fields are routed through `sanitizeWalletMessage` in `utils.ts`, which enforces the rules described in [Sanitization rules](#sanitization-rules).
+
+| Field | Source | Sanitized at | Max length |
+| --- | --- | --- | --- |
+| Proposal title | `CreateProposalForm` | `CreateProposalForm` before building the contract call / wallet prompt | 200 |
+| Proposal description | `CreateProposalForm` | `CreateProposalForm` before building the contract call / wallet prompt | 200 |
+| Discussion URL | `CreateProposalForm` | `CreateProposalForm` before building the contract call / wallet prompt | 200 |
+| Cancellation reason | Cancel proposal flow | Cancel proposal flow before building the contract call / wallet prompt | 200 |
+| Choice labels (each label) | `CreateProposalForm` (choice inputs) | `CreateProposalForm` before building the contract call / wallet prompt | 200 |
+| Transaction memo / message fields set by the frontend | Frontend transaction builders | Shared transaction builder before constructing the wallet payload | 200 |
+
+Notes:
+
+- The maximum length is the fixed cap applied by `sanitizeWalletMessage` (see rule 5 above). Fields are truncated after whitespace normalization.
+- If sanitization yields an empty string, the field is treated as absent (omitted from the payload) rather than sent as an empty string.
+- Any new user-generated string field added to a contract call must be added to this table and routed through `sanitizeWalletMessage`.
+
 ## Sanitization rules
 
 Sanitization is applied in the following order. The result is guaranteed to contain only printable ASCII characters (U+0020–U+007E) plus normalized whitespace.

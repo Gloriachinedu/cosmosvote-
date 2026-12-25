@@ -359,10 +359,24 @@ resource "github_branch_protection" "main" {
     contexts = var.required_status_checks
   }
 
+  # Every commit must carry a verified signature.
+  require_signed_commits = var.require_signed_commits
+
   # No force pushes and no branch deletion.
   allows_force_pushes = false
   allows_deletions    = false
 
   # Require conversation resolution before merging.
   require_conversation_resolution = true
+}
+
+# Release branches: require signed commits and block history rewrites.
+resource "github_branch_protection" "release" {
+  repository_id = var.github_repository
+  pattern       = "release/*"
+
+  require_signed_commits = var.require_signed_commits
+
+  allows_force_pushes = false
+  allows_deletions    = false
 }

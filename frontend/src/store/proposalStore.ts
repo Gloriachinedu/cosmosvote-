@@ -27,6 +27,8 @@ interface ProposalState {
   participationScore: number;
 
   // Actions
+  /** Replace the proposal list (used by the frontend after an RPC fetch). */
+  setProposals: (proposals: Proposal[], decimals?: number) => void;
   loadProposals: () => Promise<void>;
   loadVotesForUser: (walletAddress: string) => Promise<void>;
   clearVotes: () => void;
@@ -106,6 +108,14 @@ export const useProposalStore = create<ProposalState>((set, get) => ({
   pageSize: DEFAULT_PAGE_SIZE,
   viewMode: 'grid',
   participationScore: 0,
+
+  setProposals: (proposals, decimals) => {
+    set({
+      proposals,
+      decimals: decimals ?? get().decimals,
+      currentPage: 1,
+    });
+  },
 
   loadProposals: async () => {
     set({ loading: true, error: null, progress: null });
