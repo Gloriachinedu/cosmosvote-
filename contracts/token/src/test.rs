@@ -897,6 +897,112 @@ fn test_delegate_b_to_c_c_to_b_detected() {
 }
 
 // ---------------------------------------------------------------------------
+// Issue #611 — DelegationCycle regression tests (error code 33)
+// ---------------------------------------------------------------------------
+
+/// A delegates to B, then B attempts to delegate to A. The cycle must be
+/// rejected with `DelegationCycle` and the exact error code 33.
+#[test]
+fn test_delegation_cycle_returns_code_33() {
+    let env = Env::default();
+    let (token, admin, user_a) = setup(&env);
+    let user_b = Address::generate(&env);
+
+    token.transfer(&admin, &user_a, &1_000_000i128);
+    token.mint(&admin, &user_b, &1_000_000i128);
+
+    // A → B succeeds.
+    token.delegate(&user_a, &user_b);
+    assert_eq!(token.get_delegation(&user_a), Some(user_b.clone()));
+
+    // B → A closes the cycle and must fail with DelegationCycle.
+    let result = token.try_delegate(&user_b, &user_a);
+    assert_eq!(result, Err(Ok(ContractError::DelegationCycle)));
+
+    // The error code itself is 33.
+    assert_eq!(ContractError::DelegationCycle as u32, 33);
+    match result {
+        Err(Ok(err)) => assert_eq!(err as u32, 33),
+        other => panic!("expected DelegationCycle error, got {other:?}"),
+    }
+}
+
+/// After a failed cycle attempt, no partial delegation state may be stored:
+/// B must have no delegation entry, and A's existing delegation to B must be
+/// unchanged.
+#[test]
+fn test_delegation_cycle_stores_nothing() {
+    let env = Env::default();
+    let (token, admin, user_a) = setup(&env);
+    let user_b = Address::generate(&env);
+
+    token.transfer(&admin, &user_a, &1_000_000i128);
+    token.mint(&admin, &user_b, &1_000_000i128);
+
+    // A → B succeeds.
+    token.delegate(&user_a, &user_b);
+
+    // B → A must fail with DelegationCycle.
+    let result = token.try_delegate(&user_b, &user_a);
+    assert_eq!(result, Err(Ok(ContractError::DelegationCycle)));
+
+    // Inspect raw storage: nothing was written for B, and A's entry is intact.
+    env.as_contract(&token.address, || {
+        assert_eq!(
+            crate::storage::TokenStorage::delegation(&env, &user_b),
+            None,
+            "failed cycle attempt must not store a delegation for B"
+        );
+        assert_eq!(
+            crate::storage::TokenStorage::delegation(&env, &user_a),
+            Some(user_b.clone()),
+            "A's existing delegation to B must be unchanged"
+        );
+    });
+
+    // Public getters agree with storage.
+    assert_eq!(token.get_delegation(&user_b), None);
+    assert_eq!(token.get_delegation(&user_a), Some(user_b.clone()));
+}
+
+/// Self-delegation is a degenerate cycle: it must be rejected (the contract
+/// reports `CannotDelegateSelf`, code 30) and no delegation may be stored.
+#[test]
+fn test_self_delegation_is_degenerate_cycle() {
+    let env = Env::default();
+    let (token, admin, user_a) = setup(&env);
+
+    token.transfer(&admin, &user_a, &1_000_000i128);
+
+    let result = token.try_delegate(&user_a, &user_a);
+    match result {
+        Err(Ok(err)) => {
+            assert!(
+                err == ContractError::CannotDelegateSelf
+                    || err == ContractError::DelegationCycle,
+                "self-delegation must be rejected as CannotDelegateSelf or DelegationCycle, got {err:?}"
+            );
+            if err == ContractError::CannotDelegateSelf {
+                assert_eq!(err as u32, 30);
+            } else {
+                assert_eq!(err as u32, 33);
+            }
+        }
+        other => panic!("expected self-delegation error, got {other:?}"),
+    }
+
+    // No delegation entry may be stored for the self-delegating address.
+    env.as_contract(&token.address, || {
+        assert_eq!(
+            crate::storage::TokenStorage::delegation(&env, &user_a),
+            None,
+            "self-delegation must not store a delegation entry"
+        );
+    });
+    assert_eq!(token.get_delegation(&user_a), None);
+}
+
+// ---------------------------------------------------------------------------
 // balance_at snapshot — issue #52 (flash-loan protection)
 // ---------------------------------------------------------------------------
 

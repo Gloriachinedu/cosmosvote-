@@ -339,6 +339,53 @@ resource "aws_cloudfront_distribution" "frontend" {
   }
 }
 
+# ─── Container registry (ECR) ─────────────────────────────────────────────────
+# Docker images are pushed to ECR on every CI build. The lifecycle policy below
+# keeps storage (and cost) bounded by expiring old tags and untagged layers.
+resource "aws_ecr_repository" "app" {
+  name                 = "cosmosvote-${var.environment}"
+  image_tag_mutability = "MUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "app" {
+  repository = aws_ecr_repository.app.name
+
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Keep only the last ${var.registry_keep_last_tags} tagged images"
+        selection = {
+          tagStatus     = "tagged"
+          tagPrefixList = ["*"]
+          countType     = "imageCountMoreThan"
+          countNumber   = var.registry_keep_last_tags
+        }
+        action = {
+          type = "expire"
+        }
+      },
+      {
+        rulePriority = 2
+        description  = "Expire untagged images after ${var.registry_untagged_expiry_days} days"
+        selection = {
+          tagStatus   = "untagged"
+          countType   = "sinceImagePushed"
+          countUnit   = "days"
+          countNumber = var.registry_untagged_expiry_days
+        }
+        action = {
+          type = "expire"
+        }
+      },
+    ]
+  })
+}
+
 # ─── GitHub branch protection ─────────────────────────────────────────────────
 # Branch protection for `main` is managed in code so it is version-controlled
 # and cannot be silently removed from the GitHub UI.
