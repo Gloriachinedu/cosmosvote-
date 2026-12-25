@@ -137,6 +137,15 @@ jobs:
 
           echo "✓ required_approving_review_count = $REVIEWERS (≥ 1)."
 
+      - name: Validate signed commits are required
+        run: |
+          set -euo pipefail
+          if [ "$(jq -r '.required_signatures.enabled // false' protection.json)" != "true" ]; then
+            echo "::error::Signed commits are NOT required on '$PROTECTED_BRANCH'. Enable 'Require signed commits'."
+            exit 1
+          fi
+          echo "✓ Signed commits are required."
+
       - name: Summary
         if: always()
         run: |

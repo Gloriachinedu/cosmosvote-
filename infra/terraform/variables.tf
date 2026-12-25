@@ -97,37 +97,8 @@ variable "enforce_admins" {
   default     = true
 }
 
-variable "canary_weight" {
-  description = <<-EOT
-    Percentage of CloudFront traffic (0-100) routed to the canary origin group member.
-    0 disables canary routing (all traffic goes to the primary/stable origin).
-    A typical canary rollout starts at 5, runs smoke tests, then promotes to 100.
-    Rollback is performed by setting this back to 0 so traffic returns to the
-    previous stable version.
-  EOT
-  type        = number
-  default     = 0
-  validation {
-    condition     = var.canary_weight >= 0 && var.canary_weight <= 100
-    error_message = "canary_weight must be between 0 and 100 (inclusive)."
-  }
-}
-
-variable "canary_bucket_name" {
-  description = <<-EOT
-    Name of the S3 bucket holding canary frontend builds. When empty, a name is
-    derived from the primary frontend bucket by appending "-canary". The canary
-    bucket is used as the secondary origin in the CloudFront origin group.
-  EOT
-  type        = string
-  default     = ""
-}
-
-variable "canary_origin_id" {
-  description = <<-EOT
-    CloudFront origin ID for the canary S3 bucket. Used to build the weighted
-    origin group that splits traffic between the stable and canary origins.
-  EOT
-  type        = string
-  default     = "canary-s3-origin"
+variable "require_signed_commits" {
+  description = "Require verified commit signatures on main and release/*. Apply only once all maintainers have set up signing."
+  type        = bool
+  default     = true
 }

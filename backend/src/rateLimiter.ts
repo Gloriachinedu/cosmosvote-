@@ -7,6 +7,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'http';
+import { randomBytes, createHmac } from 'crypto';
 import { sendProblem, PROBLEM_TYPES } from './problemJson';
 
 export interface RateLimiterOptions {
@@ -137,6 +138,66 @@ export class FaucetIpLimiter {
   }
 }
 
+/**
+ * Subscription-specific rate limiter keyed by client IP.
+ *
+ * Configuration (env vars):
+ *   SUBSCRIPTION_RATE_LIMIT_PER_HOUR – max subscriptions per IP per hour (default: 10)
+ */
+export interface SubscriptionRateLimiterOptions {
+  windowMs?: number;
+  max?: number;
+}
+
+interface SubscriptionIpEntry {
+  count: number;
+  resetAt: number;
+}
+
+export class SubscriptionRateLimiter {
+  private readonly windowMs: number;
+  private readonly max: number;
+  private readonly store = new Map<string, SubscriptionIpEntry>();
+
+  constructor(opts: SubscriptionRateLimiterOptions = {}) {
+    this.windowMs = opts.windowMs ?? 3_600_000;
+    this.max = opts.max ?? Number(process.env.SUBSCRIPTION_RATE_LIMIT_PER_HOUR ?? 10);
+  }
+
+  /**
+   * Check whether a subscription creation from `ip` is allowed.
+   * Returns `{ allowed, retryAfterSecs }`; `allowed` is `false` when the IP
+   * has exceeded the per-window subscription limit.
+   */
+  check(ip: string, now: number = Date.now()): { allowed: boolean; retryAfterSecs: number } {
+    let entry = this.store.get(ip);
+
+    if (!entry || now > entry.resetAt) {
+      entry = { count: 1, resetAt: now + this.windowMs };
+      this.store.set(ip, entry);
+      return { allowed: true, retryAfterSecs: 0 };
+    }
+
+    if (entry.count >= this.max) {
+      const retryAfterSecs = Math.ceil((entry.resetAt - now) / 1_000);
+      return { allowed: false, retryAfterSecs };
+    }
+
+    entry.count += 1;
+    return { allowed: true, retryAfterSecs: 0 };
+  }
+
+  /** Periodically clean up expired entries to avoid unbounded memory growth. */
+  startCleanup(intervalMs = 5 * 60_000): ReturnType<typeof setInterval> {
+    return setInterval(() => {
+      const now = Date.now();
+      for (const [ip, entry] of this.store) {
+        if (now > entry.resetAt) this.store.delete(ip);
+      }
+    }, intervalMs);
+  }
+}
+
 /** Extract the real client IP from the request, respecting X-Forwarded-For. */
 export function getClientIp(req: IncomingMessage): string {
   const forwarded = req.headers['x-forwarded-for'];
@@ -153,6 +214,32 @@ export function getClientIp(req: IncomingMessage): string {
  */
 export function applyRateLimit(
   limiter: RateLimiter,
+  req: IncomingMessage,
+  res: ServerResponse
+): boolean {
+  const ip = getClientIp(req);
+  const { allowed, retryAfterSecs } = limiter.check(ip);
+
+  if (!allowed) {
+    res.setHeader('Retry-After', String(retryAfterSecs));
+    sendProblem(res, req, {
+      type: PROBLEM_TYPES.tooManyRequests,
+      title: 'Too Many Requests',
+      status: 429,
+      detail: `Retry after ${retryAfterSecs} seconds.`,
+    });
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Apply subscription rate limiting to a response.
+ * Returns `true` if the response was handled (429 sent) so the caller can return early.
+ */
+export function applySubscriptionRateLimit(
+  limiter: SubscriptionRateLimiter,
   req: IncomingMessage,
   res: ServerResponse
 ): boolean {

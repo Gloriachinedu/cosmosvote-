@@ -98,4 +98,125 @@ proptest! {
         prop_assert!(attempt.is_err(), "B->A after A->B must be rejected as a direct cycle");
         assert_no_direct_cycle(&token, &nodes);
     }
+
+    #[test]
+    fn prop_transfer_conserves_balances_and_supply(
+        initial_sender in 0i128..1_000_000_000i128,
+        initial_receiver in 0i128..1_000_000_000i128,
+        amount in 0i128..1_000_000_000i128,
+    ) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let id = env.register(TokenContract, ());
+        let token = TokenContractClient::new(&env, &id);
+        token.initialize(
+            &admin,
+            &1_000_000_000i128,
+            &String::from_str(&env, "CosmosVote"),
+            &String::from_str(&env, "VOTE"),
+            &7u32,
+        );
+
+        let sender = Address::generate(&env);
+        let receiver = Address::generate(&env);
+        token.mint(&sender, &initial_sender);
+        token.mint(&receiver, &initial_receiver);
+
+        let supply_before = token.total_supply();
+        let sender_before = token.balance(&sender);
+        let receiver_before = token.balance(&receiver);
+
+        let result = token.try_transfer(&sender, &receiver, &amount);
+
+        if amount <= sender_before {
+            prop_assert!(result.is_ok(), "transfer within balance must succeed");
+            let sender_after = token.balance(&sender);
+            let receiver_after = token.balance(&receiver);
+
+            prop_assert_eq!(sender_after, sender_before - amount);
+            prop_assert_eq!(receiver_after, receiver_before + amount);
+            prop_assert_eq!(token.total_supply(), supply_before);
+            prop_assert!(sender_after >= 0);
+            prop_assert!(receiver_after >= 0);
+        } else {
+            prop_assert!(result.is_err(), "transfer exceeding balance must fail");
+            prop_assert_eq!(token.balance(&sender), sender_before);
+            prop_assert_eq!(token.balance(&receiver), receiver_before);
+            prop_assert_eq!(token.total_supply(), supply_before);
+        }
+    }
+
+    #[test]
+    fn prop_failed_transfer_leaves_state_unchanged(
+        initial_sender in 0i128..1_000_000_000i128,
+        initial_receiver in 0i128..1_000_000_000i128,
+        extra in 1i128..1_000_000_000i128,
+    ) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let id = env.register(TokenContract, ());
+        let token = TokenContractClient::new(&env, &id);
+        token.initialize(
+            &admin,
+            &1_000_000_000i128,
+            &String::from_str(&env, "CosmosVote"),
+            &String::from_str(&env, "VOTE"),
+            &7u32,
+        );
+
+        let sender = Address::generate(&env);
+        let receiver = Address::generate(&env);
+        token.mint(&sender, &initial_sender);
+        token.mint(&receiver, &initial_receiver);
+
+        let supply_before = token.total_supply();
+        let sender_before = token.balance(&sender);
+        let receiver_before = token.balance(&receiver);
+        let amount = sender_before + extra;
+
+        let result = token.try_transfer(&sender, &receiver, &amount);
+        prop_assert!(result.is_err(), "insufficient balance transfer must fail");
+        prop_assert_eq!(token.balance(&sender), sender_before);
+        prop_assert_eq!(token.balance(&receiver), receiver_before);
+        prop_assert_eq!(token.total_supply(), supply_before);
+        prop_assert!(token.balance(&sender) >= 0);
+        prop_assert!(token.balance(&receiver) >= 0);
+    }
+
+    #[test]
+    fn prop_balances_never_negative_after_random_transfers(
+        initial_a in 0i128..1_000_000_000i128,
+        initial_b in 0i128..1_000_000_000i128,
+        amounts in prop::collection::vec(0i128..1_000_000_000i128, 1..20),
+    ) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let id = env.register(TokenContract, ());
+        let token = TokenContractClient::new(&env, &id);
+        token.initialize(
+            &admin,
+            &1_000_000_000i128,
+            &String::from_str(&env, "CosmosVote"),
+            &String::from_str(&env, "VOTE"),
+            &7u32,
+        );
+
+        let a = Address::generate(&env);
+        let b = Address::generate(&env);
+        token.mint(&a, &initial_a);
+        token.mint(&b, &initial_b);
+
+        let supply_before = token.total_supply();
+
+        for (i, amount) in amounts.iter().enumerate() {
+            let (from, to) = if i % 2 == 0 { (&a, &b) } else { (&b, &a) };
+            let _ = token.try_transfer(from, to, amount);
+            prop_assert!(token.balance(&a) >= 0);
+            prop_assert!(token.balance(&b) >= 0);
+            prop_assert_eq!(token.total_supply(), supply_before);
+        }
+    }
 }

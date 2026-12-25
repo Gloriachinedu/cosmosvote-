@@ -178,7 +178,7 @@ export function NotificationPreferences({ walletAddress }: Props) {
           textAlign: 'left',
         }}
       >
-        <span>🔔 Notifications {hasAny && <span style={{ color: '#2563eb' }}>({Object.values(prefs).filter(Boolean).length} active)</span>}</span>
+        <span><span aria-hidden="true">🔔</span> Notifications {hasAny && <span style={{ color: '#2563eb' }}>({Object.values(prefs).filter(Boolean).length} active)</span>}</span>
         <span aria-hidden="true">{expanded ? '▲' : '▼'}</span>
       </button>
 
@@ -190,17 +190,17 @@ export function NotificationPreferences({ walletAddress }: Props) {
           {/* Sync status */}
           {syncState === 'syncing' && (
             <p style={{ fontSize: '0.72rem', color: '#64748b', margin: '0 0 0.5rem' }} aria-live="polite">
-              ⏳ Saving preferences…
+              <span aria-hidden="true">⏳</span> Saving preferences…
             </p>
           )}
           {syncState === 'ok' && (
             <p style={{ fontSize: '0.72rem', color: '#16a34a', margin: '0 0 0.5rem' }} aria-live="polite">
-              ✅ Preferences saved
+              <span aria-hidden="true">✅</span> Preferences saved
             </p>
           )}
           {syncState === 'error' && (
             <p style={{ fontSize: '0.72rem', color: '#dc2626', margin: '0 0 0.5rem' }} role="alert">
-              ⚠️ Could not sync to server — preferences saved locally
+              <span aria-hidden="true">⚠️</span> Could not sync to server — preferences saved locally
             </p>
           )}
 
@@ -222,6 +222,7 @@ export function NotificationPreferences({ walletAddress }: Props) {
                   aria-checked={prefs[event]}
                   aria-label={`${PREF_LABELS[event]} notifications ${prefs[event] ? 'on' : 'off'}`}
                   onClick={() => handleToggle(event)}
+                  className="motion-toggle-track"
                   style={{
                     width: 40,
                     height: 22,
@@ -230,13 +231,13 @@ export function NotificationPreferences({ walletAddress }: Props) {
                     background: prefs[event] ? '#2563eb' : '#d1d5db',
                     cursor: 'pointer',
                     position: 'relative',
-                    transition: 'background 0.2s',
                     flexShrink: 0,
                     padding: 0,
                   }}
                 >
                   <span
                     aria-hidden="true"
+                    className="motion-toggle-thumb"
                     style={{
                       position: 'absolute',
                       top: 3,
@@ -245,7 +246,6 @@ export function NotificationPreferences({ walletAddress }: Props) {
                       height: 16,
                       borderRadius: '50%',
                       background: '#fff',
-                      transition: 'left 0.2s',
                       boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
                     }}
                   />

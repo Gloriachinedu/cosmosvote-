@@ -58,7 +58,6 @@ const btnBase: React.CSSProperties = {
   borderRadius: 6,
   fontSize: '0.875rem',
   cursor: 'pointer',
-  transition: 'background 0.15s, color 0.15s',
   lineHeight: 1.4,
   minWidth: '2.25rem',
   textAlign: 'center',
@@ -132,9 +131,10 @@ export function Pagination({ page, totalPages, totalCount, pageSize, onPrev, onN
             onClick={handlePrev}
             disabled={page <= 1}
             aria-label="Go to previous page"
+            className="motion-button"
             style={navBtnStyle(page <= 1)}
           >
-            ← Prev
+            <span aria-hidden="true">←</span> Prev
           </button>
 
           {/* Numbered page buttons */}
@@ -154,6 +154,7 @@ export function Pagination({ page, totalPages, totalCount, pageSize, onPrev, onN
                 disabled={num === page}
                 aria-label={`Go to page ${num}`}
                 aria-current={num === page ? 'page' : undefined}
+                className="motion-button"
                 style={pageBtnStyle(num === page)}
               >
                 {num}
@@ -176,9 +177,10 @@ export function Pagination({ page, totalPages, totalCount, pageSize, onPrev, onN
             onClick={handleNext}
             disabled={page >= totalPages}
             aria-label="Go to next page"
+            className="motion-button"
             style={navBtnStyle(page >= totalPages)}
           >
-            Next →
+            Next <span aria-hidden="true">→</span>
           </button>
         </div>
       </div>
