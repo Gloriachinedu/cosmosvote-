@@ -10,6 +10,28 @@ import {
   resolveFaucetSecretKey,
   type FaucetConfig,
 } from '../src/faucet';
+import { timingSafeCompare } from '../src/secrets';
+
+describe('timingSafeCompare', () => {
+  it('returns true for equal strings', () => {
+    expect(timingSafeCompare('super-secret-token', 'super-secret-token')).toBe(true);
+  });
+
+  it('returns false for unequal strings of the same length', () => {
+    expect(timingSafeCompare('super-secret-token', 'super-secret-tokeN')).toBe(false);
+  });
+
+  it('returns false for unequal-length strings without throwing', () => {
+    expect(() => timingSafeCompare('short', 'much-longer-secret')).not.toThrow();
+    expect(timingSafeCompare('short', 'much-longer-secret')).toBe(false);
+  });
+
+  it('handles empty-string edge cases', () => {
+    expect(timingSafeCompare('', '')).toBe(true);
+    expect(timingSafeCompare('', 'non-empty')).toBe(false);
+    expect(timingSafeCompare('non-empty', '')).toBe(false);
+  });
+});
 
 describe('FaucetClaimStore', () => {
   let directory: string;

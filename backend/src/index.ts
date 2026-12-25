@@ -3,6 +3,7 @@ import { initErrorTracking, flushErrorTracking } from './errorTracking';
 import { createHealthServer } from './health';
 import { NotificationService } from './notificationService';
 import { logger } from './logger';
+import { timingSafeCompare } from './secrets';
 import { requestContext } from './requestContext';
 import helmet from 'helmet';
 import compression from 'compression';
@@ -80,7 +81,15 @@ healthServer.listen(healthPort, '0.0.0.0', () => {
   );
 });
 
+// Timing-safe comparison for any admin token / webhook secret checks performed
+// at the entrypoint. Never use `===` for secret comparisons.
+export function isAuthorizedToken(provided: string | undefined, expected: string): boolean {
+  if (!provided) return false;
+  return timingSafeCompare(provided, expected);
+}
+
 service.start();
+// Log only non-sensitive metadata — never spread `env` or Keypair objects here.
 logger.info({ event: 'startup' }, 'notification service started');
 
 // Maximum time to wait for in-flight HTTP requests to finish before forcing

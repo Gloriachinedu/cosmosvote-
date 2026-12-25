@@ -1,6 +1,7 @@
 import helmet from 'helmet';
 import { FaucetClaimStore, createFaucetServer, readFaucetConfig } from './faucet';
 import { isOriginAllowed } from './cors';
+import { timingSafeCompare } from './secrets';
 
 // Security headers applied to every faucet response, matching the notification
 // service (backend/src/index.ts):

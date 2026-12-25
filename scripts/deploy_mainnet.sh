@@ -35,7 +35,27 @@ check_required_env() {
 }
 
 CHECK_ENV_ONLY=false
-[[ "${1:-}" == "--check-env" ]] && CHECK_ENV_ONLY=true
+EXPECTED_TOKEN_HASH=""
+EXPECTED_GOV_HASH=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --check-env)
+      CHECK_ENV_ONLY=true
+      shift
+      ;;
+    --expected-token-hash)
+      EXPECTED_TOKEN_HASH="${2:-}"
+      shift 2
+      ;;
+    --expected-gov-hash)
+      EXPECTED_GOV_HASH="${2:-}"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
 
 # ─── Load environment ────────────────────────────────────────────────────────
 if [[ -f "$ROOT_DIR/.env" ]]; then
@@ -136,6 +156,63 @@ GOV_WASM="$ROOT_DIR/target/wasm32-unknown-unknown/release/cosmosvote_governance.
 for wasm in "$TOKEN_WASM" "$GOV_WASM"; do
   [[ -f "$wasm" ]] || { log ERROR "WASM not found: $wasm"; exit 1; }
 done
+
+# ─── WASM integrity verification ─────────────────────────────────────────────
+# Fail closed: refuse to deploy unless the SHA256 of each binary matches an
+# expected hash (from --expected-*-hash or a sibling .sha256 checksum file).
+compute_sha256() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  else
+    log ERROR "No SHA256 tool available (need sha256sum or shasum)"
+    return 1
+  fi
+}
+
+read_checksum_file() {
+  local wasm="$1"
+  local checksum_file="${wasm}.sha256"
+  [[ -f "$checksum_file" ]] || return 1
+  awk '{print $1}' "$checksum_file" | head -n 1
+}
+
+verify_wasm_hash() {
+  local label="$1" wasm="$2" expected="$3"
+  local actual
+  actual="$(compute_sha256 "$wasm")" \
+    || { log ERROR "Failed to compute SHA256 for $label ($wasm)"; return 1; }
+
+  if [[ -z "$expected" ]]; then
+    expected="$(read_checksum_file "$wasm" || true)"
+  fi
+
+  if [[ -z "$expected" ]]; then
+    log ERROR "No expected SHA256 provided for $label ($wasm)."
+    log ERROR "Pass --expected-${label}-hash <sha256> or provide $wasm.sha256. Refusing to deploy."
+    return 1
+  fi
+
+  expected="$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')"
+  actual="$(printf '%s' "$actual" | tr '[:upper:]' '[:lower:]')"
+
+  if [[ "$actual" != "$expected" ]]; then
+    log ERROR "SHA256 mismatch for $label!"
+    log ERROR "  expected: $expected"
+    log ERROR "  actual  : $actual"
+    log ERROR "Refusing to deploy a binary that failed integrity verification."
+    return 1
+  fi
+
+  log INFO "SHA256 verified for $label: $actual"
+}
+
+verify_wasm_hash token "$TOKEN_WASM" "$EXPECTED_TOKEN_HASH" \
+  || { log ERROR "Token WASM integrity check failed"; exit 1; }
+verify_wasm_hash gov "$GOV_WASM" "$EXPECTED_GOV_HASH" \
+  || { log ERROR "Governance WASM integrity check failed"; exit 1; }
 
 # ─── Derive admin address ────────────────────────────────────────────────────
 ADMIN_ADDRESS=$(stellar keys address --secret-key "$STELLAR_SECRET_KEY" 2>/dev/null || \

@@ -117,6 +117,7 @@ The templates in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) prompt for
 - [ ] Events are emitted for relevant state changes
 - [ ] Storage schema changes are tracked in storage helpers
 - [ ] Documentation and README are updated if needed
+- [ ] **Blocking:** No secret, token, or webhook secret comparison uses `===` / `==` / `!==` / `!=`; all such comparisons go through the shared `timingSafeCompare` helper in `backend/src/secrets.ts` (backed by `crypto.timingSafeEqual`). Flag any non-timing-safe comparison as a blocking review issue.
 - [ ] `make fmt`, `make lint`, and `make test` pass
 - [ ] Platform-specific setup notes in `docs/GETTING_STARTED.md` are updated if the change affects local development on macOS, Linux, or Windows/WSL2
 
