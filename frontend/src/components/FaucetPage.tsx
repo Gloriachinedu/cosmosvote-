@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ACTIVE_NETWORK, config } from '../config';
 import { useWalletStore } from '../store/walletStore';
 import styles from './FaucetPage.module.css';
@@ -10,7 +10,21 @@ interface FaucetClaim {
   explorerUrl: string;
 }
 
+interface FaucetHistoryEntry {
+  amount: string;
+  symbol: string;
+  transactionHash: string;
+  explorerUrl?: string;
+  timestamp: string;
+}
+
 const FAUCET_API_URL = (import.meta.env.VITE_FAUCET_API_URL as string | undefined)?.replace(/\/$/, '');
+
+function formatTimestamp(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  return date.toLocaleString();
+}
 
 export function FaucetPage() {
   const { walletAddress, connect, refreshBalance } = useWalletStore();
@@ -18,6 +32,38 @@ export function FaucetPage() {
   const [error, setError] = useState<string | null>(null);
   const [claiming, setClaiming] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [history, setHistory] = useState<FaucetHistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
+  const fetchFaucetHistory = useCallback(async (address: string) => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const response = await fetch(`${FAUCET_API_URL || ''}/api/faucet/history/${encodeURIComponent(address)}`);
+      const result = await response.json() as FaucetHistoryEntry[] | { claims?: FaucetHistoryEntry[]; error?: string };
+      if (!response.ok) {
+        throw new Error('error' in result && result.error ? result.error : 'Failed to load claim history.');
+      }
+      const entries = Array.isArray(result) ? result : (result.claims ?? []);
+      setHistory(entries);
+    } catch (historyFetchError) {
+      setHistory([]);
+      setHistoryError(historyFetchError instanceof Error ? historyFetchError.message : 'Failed to load claim history.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!walletAddress || ACTIVE_NETWORK !== 'testnet') {
+      setHistory([]);
+      setHistoryError(null);
+      setHistoryLoading(false);
+      return;
+    }
+    void fetchFaucetHistory(walletAddress);
+  }, [walletAddress, fetchFaucetHistory]);
 
   async function connectWallet(wallet: 'Freighter' | 'xBull') {
     setConnecting(true);
@@ -46,6 +92,7 @@ export function FaucetPage() {
       if (!response.ok) throw new Error('error' in result && result.error ? result.error : 'Faucet request failed.');
       setClaim(result as FaucetClaim);
       await refreshBalance();
+      await fetchFaucetHistory(walletAddress);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Faucet request failed.');
     } finally {
@@ -55,6 +102,8 @@ export function FaucetPage() {
 
   const isTestnet = ACTIVE_NETWORK === 'testnet';
   const tokenUrl = `https://stellar.expert/explorer/testnet/contract/${config.tokenContractId}`;
+  // Audit: this component renders no <img> elements (brand mark is text, no icons or
+  // illustrations are used), so there are no image alt attributes to set here.
 
   return (
     <div className={styles.page}>
@@ -103,6 +152,32 @@ export function FaucetPage() {
                 <code className={styles.hash}>{claim.transactionHash}</code>
               </div>
             )}
+            <div className={styles.historySection} aria-labelledby="history-title">
+              <h2 id="history-title">Claim history</h2>
+              {historyLoading ? (
+                <p className={styles.notice} role="status">Loading claim history…</p>
+              ) : historyError ? (
+                <p className={styles.error} role="alert">{historyError}</p>
+              ) : history.length === 0 ? (
+                <p className={styles.notice} role="status">This wallet has not claimed any test tokens yet.</p>
+              ) : (
+                <ul className={styles.historyList}>
+                  {history.map((entry) => {
+                    const explorerUrl = entry.explorerUrl
+                      ?? `https://stellar.expert/explorer/testnet/tx/${entry.transactionHash}`;
+                    return (
+                      <li key={`${entry.transactionHash}-${entry.timestamp}`} className={styles.historyItem}>
+                        <strong>{entry.amount} {entry.symbol}</strong>
+                        <time dateTime={entry.timestamp}>{formatTimestamp(entry.timestamp)}</time>
+                        <a href={explorerUrl} target="_blank" rel="noreferrer">
+                          <code className={styles.hash}>{entry.transactionHash}</code>
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           </section>
         )}
       </main>

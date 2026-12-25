@@ -7,6 +7,10 @@
  *    first failed submission attempt so users know what needs fixing.
  *  - The Submit button is disabled whenever the form is invalid.
  *  - Character counts are shown for length-bounded text fields.
+ *
+ * Issue #593: Image alt text audit
+ *  - This component renders no <img> elements (the close control uses a text
+ *    glyph marked aria-hidden), so there are no image alt violations here.
  */
 
 import { useState, useCallback } from 'react';

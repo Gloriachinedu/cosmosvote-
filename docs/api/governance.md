@@ -415,6 +415,29 @@ Completes the admin transfer. Must be called by the pending admin set via `trans
 
 ---
 
+## `get_pending_admin`
+
+```rust
+pub fn get_pending_admin(env: Env) -> Option<Address>
+```
+
+Returns the address currently proposed as the new admin by `transfer_admin`, or `None` if no admin transfer is in progress. The pending admin can use this query to verify they are the intended recipient before calling `accept_admin`.
+
+**Returns:** `Option<Address>` — `Some(address)` while a transfer is pending, `None` otherwise.
+
+**Authentication:** None — this is a read-only query callable without auth.
+
+**Example**
+
+```rust
+// Pending admin verifies they are the intended recipient before accepting
+if gov.get_pending_admin() == Some(pending_admin.clone()) {
+    gov.accept_admin(&pending_admin);
+}
+```
+
+---
+
 ## `pause` / `unpause`
 
 ```rust
@@ -437,6 +460,24 @@ pub fn version(env: Env) -> (u32, u32, u32)
 ```
 
 Read-only accessors for admin address, pending admin (if any), and contract version tuple `(major, minor, patch)`.
+
+**Note:** `pending_admin` is an alias for [`get_pending_admin`](#get_pending_admin); both return `None` when no admin transfer is in progress.
+
+---
+
+## `ping`
+
+```rust
+pub fn ping(env: Env) -> bool
+```
+
+Lightweight liveness check for keepers and monitoring. Read-only, no authentication.
+
+| Contract state | Result |
+|----------------|--------|
+| Initialized, not paused | `true` |
+| Initialized, paused | `false` |
+| Not initialized | Fails with `NotInitialized (2)` |
 
 ---
 

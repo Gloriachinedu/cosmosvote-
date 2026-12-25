@@ -69,7 +69,12 @@ body {
   background: var(--bg-page);
   color: var(--text-primary);
   font-family: system-ui, sans-serif;
-  transition: background 0.2s, color 0.2s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body {
+    transition: background 0.2s, color 0.2s;
+  }
 }
 
 /* Global keyboard focus indicator */

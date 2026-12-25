@@ -58,6 +58,61 @@ You will be prompted to type `deploy mainnet` to confirm. Mainnet transactions a
 
 ---
 
+## WASM Integrity Verification
+
+Every WASM binary deployed to Soroban is integrity-checked before the
+deployment transaction is submitted. This protects against a supply-chain
+attack in which a malicious binary is substituted in the build pipeline.
+
+### How it works
+
+1. **Build time** — the build pipeline computes a SHA256 checksum for each
+   WASM binary and writes it to a `.sha256` file next to the binary.
+2. **Release assets** — the checksum files are published alongside the WASM
+   binaries in the release assets, so the expected hash is always available
+   for verification.
+3. **Deploy time** — `scripts/deploy.sh` and `scripts/deploy_mainnet.sh`
+   recompute the SHA256 of each binary and compare it against the expected
+   checksum. If any checksum does not match, the script aborts **before**
+   submitting the deployment transaction.
+
+### Computing checksums
+
+```bash
+# Compute the checksum for a binary
+sha256sum target/wasm32-unknown-unknown/release/cosmos_vote.wasm \
+  > target/wasm32-unknown-unknown/release/cosmos_vote.wasm.sha256
+
+# Or verify against an existing checksum file
+sha256sum -c target/wasm32-unknown-unknown/release/cosmos_vote.wasm.sha256
+```
+
+### Verifying before deployment
+
+The deploy scripts verify checksums automatically. To check manually:
+
+```bash
+# Compare the computed hash with the published release asset
+sha256sum target/wasm32-unknown-unknown/release/cosmos_vote.wasm
+cat target/wasm32-unknown-unknown/release/cosmos_vote.wasm.sha256
+```
+
+### Passing expected hashes to mainnet deployment
+
+For mainnet deployments, supply the expected checksums explicitly so the
+script can verify them before the irreversible transaction is submitted:
+
+```bash
+WASM_SHA256=<expected-sha256> bash scripts/deploy_mainnet.sh
+```
+
+If `WASM_SHA256` is set and does not match the computed checksum of the
+binary, `deploy_mainnet.sh` exits with a non-zero status and no transaction
+is submitted. Always obtain the expected hash from the signed release assets,
+never from an untrusted source.
+
+---
+
 ## CI Validation
 
 The [Deploy Script Validation](.github/workflows/deploy-validation.yml) workflow runs automatically on every PR that modifies a deploy script:
@@ -110,3 +165,40 @@ Set the `TEAM_WEBHOOK_URL` repository secret (**Settings → Secrets and
 variables → Actions**) to the team webhook endpoint. When the gate fails, the
 workflow sends a notification containing the failing run URL so the team can
 investigate before retrying the deployment.
+
+---
+
+## Container Registry Cleanup Policy
+
+CI pushes a Docker image to the container registry on every build. Without a
+cleanup policy the registry accumulates thousands of old tags, consuming
+storage and increasing costs.
+
+The cleanup policy is defined as code in `infra/terraform/main.tf` as an ECR
+lifecycle policy attached to the application repository:
+
+- **Keep the last 10 tagged images** per repository — older tagged images are
+  expired automatically.
+- **Delete untagged images after 7 days** — dangling layers left behind by
+  overwritten tags are removed.
+
+The policy is parameterised by two Terraform variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `registry_keep_last_tags` | `10` | Number of most recent tagged images to retain per repository |
+| `registry_untagged_expiry_days` | `7` | Days after which untagged images are deleted |
+
+### Applying the policy
+
+```bash
+cd infra/terraform
+terraform init
+terraform plan  -var="registry_keep_last_tags=10" -var="registry_untagged_expiry_days=7"
+terraform apply -var="registry_keep_last_tags=10" -var="registry_untagged_expiry_days=7"
+```
+
+Override the variables (via `-var`, `terraform.tfvars`, or `TF_VAR_*`
+environment variables) if a different retention window is required. The
+lifecycle policy is evaluated by the registry on a daily schedule, so expired
+images are removed within 24 hours of becoming eligible.

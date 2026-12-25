@@ -37,4 +37,28 @@ output "required_status_checks" {
   description = "Status checks required to pass before merging into the protected branch"
   value       = github_branch_protection.main.required_status_checks[*].context
 }
-</output>
+
+output "canary_origin_group_id" {
+  description = "CloudFront origin group ID used for canary traffic (weighted origin group)"
+  value       = aws_cloudfront_origin_group.canary.id
+}
+
+output "canary_traffic_weight" {
+  description = "Current percentage of traffic routed to the canary origin (0-100)"
+  value       = var.canary_traffic_weight
+}
+
+output "stable_traffic_weight" {
+  description = "Current percentage of traffic routed to the stable origin (0-100)"
+  value       = 100 - var.canary_traffic_weight
+}
+
+output "canary_origin_id" {
+  description = "Origin ID of the canary origin within the weighted origin group"
+  value       = aws_cloudfront_origin_group.canary.member[0].origin_id
+}
+
+output "stable_origin_id" {
+  description = "Origin ID of the stable origin within the weighted origin group"
+  value       = aws_cloudfront_origin_group.canary.member[1].origin_id
+}

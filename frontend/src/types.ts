@@ -80,3 +80,53 @@ export interface ProposalComment {
 
 /** Comments grouped by proposalId (stringified bigint key). */
 export type CommentsStore = Record<string, ProposalComment[]>;
+
+// --- Proposer Profile (Issue #542) ---
+
+/** Route param for the proposer profile page: `/proposer/:address`. */
+export type ProposerAddress = string;
+
+// --- Governance Participation Badge (Issue #543) ---
+
+export interface ParticipationScore {
+  /** Number of proposals the user voted on while holding the governance token. */
+  votedCount: number;
+  /** Number of proposals the user was eligible to vote on (token held). */
+  eligibleCount: number;
+  /** votedCount / eligibleCount as a 0-100 percentage (0 when eligibleCount is 0). */
+  percentage: number;
+  /** Timestamp (ms) when the user's token holding period started, if known. */
+  tokenHoldStart?: number;
+}
+
+// --- Governance Timeline View (Issue #547) ---
+
+/** Layout mode for the proposal list. */
+export type ViewMode = 'grid' | 'timeline';
+
+/** A proposal projected onto a time axis for the timeline view. */
+export interface TimelineProposal {
+  proposal: Proposal;
+  /** Start of the voting period (ms since epoch). */
+  startMs: number;
+  /** End of the voting period (ms since epoch). */
+  endMs: number;
+  /** Final/current state used for colour-coding the time-span bar. */
+  state: ProposalState;
+}
+
+// --- Stellar Explorer helpers ---
+
+/** Base URL for the Stellar explorer used by the active network. */
+export const STELLAR_EXPLORER_BASE_URL = 'https://stellar.expert/explorer';
+
+/**
+ * Build a Stellar explorer URL for an account address.
+ * Uses the active network segment (defaults to `public`).
+ */
+export function getExplorerAccountUrl(
+  address: string,
+  network: 'public' | 'testnet' | 'futurenet' = 'public',
+): string {
+  return `${STELLAR_EXPLORER_BASE_URL}/${network}/account/${address}`;
+}

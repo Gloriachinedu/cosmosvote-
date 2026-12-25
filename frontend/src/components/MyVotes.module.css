@@ -38,7 +38,12 @@
   font-size: 0.7rem;
   cursor: pointer;
   color: #475569;
-  transition: background 0.15s, color 0.15s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .filterBtn {
+    transition: background 0.15s, color 0.15s;
+  }
 }
 
 .filterBtn:hover {

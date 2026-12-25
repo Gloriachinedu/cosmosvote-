@@ -170,6 +170,77 @@ for wasm in "$TOKEN_WASM" "$GOV_WASM"; do
   [[ -f "$wasm" ]] || { log ERROR "WASM not found: $wasm"; exit 1; }
 done
 
+# ─── WASM integrity verification ─────────────────────────────────────────────
+# Compute SHA256 of each WASM binary and compare against an expected checksum
+# supplied via environment variable or a checksum file. Abort before any
+# deployment transaction is submitted if verification fails.
+compute_sha256() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  else
+    log ERROR "No SHA256 tool available (need sha256sum or shasum)"
+    return 1
+  fi
+}
+
+# Resolve expected checksum for a WASM file from (in priority order):
+#   1. Explicit env var passed as $2
+#   2. <wasm>.sha256 file (first whitespace-delimited field)
+#   3. checksums.sha256 alongside the wasm or at repo root (matching basename)
+resolve_expected_hash() {
+  local wasm="$1" env_hash="$2" base
+  base="$(basename "$wasm")"
+  if [[ -n "$env_hash" ]]; then
+    echo "$env_hash"
+    return 0
+  fi
+  if [[ -f "${wasm}.sha256" ]]; then
+    awk '{print $1; exit}' "${wasm}.sha256"
+    return 0
+  fi
+  local candidate
+  for candidate in "$(dirname "$wasm")/checksums.sha256" "$ROOT_DIR/checksums.sha256"; do
+    if [[ -f "$candidate" ]]; then
+      local found
+      found=$(awk -v b="$base" '$2 == b || $2 == "*"b {print $1; exit}' "$candidate")
+      if [[ -n "$found" ]]; then
+        echo "$found"
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+verify_wasm_integrity() {
+  local wasm="$1" env_hash="$2" label="$3"
+  local actual expected
+  actual="$(compute_sha256 "$wasm")" \
+    || { log ERROR "Failed to compute SHA256 for $label ($wasm)"; return 1; }
+  if ! expected="$(resolve_expected_hash "$wasm" "$env_hash")" || [[ -z "$expected" ]]; then
+    log ERROR "No expected SHA256 checksum found for $label ($wasm)."
+    log ERROR "Provide ${env_hash:+$env_hash, }${wasm}.sha256, or checksums.sha256 before deploying."
+    return 1
+  fi
+  expected="$(echo "$expected" | tr '[:upper:]' '[:lower:]')"
+  actual="$(echo "$actual" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$actual" != "$expected" ]]; then
+    log ERROR "Integrity check FAILED for $label"
+    log ERROR "  expected: $expected"
+    log ERROR "  actual  : $actual"
+    return 1
+  fi
+  log INFO "Integrity verified for $label: $actual"
+}
+
+verify_wasm_integrity "$TOKEN_WASM" "${EXPECTED_TOKEN_HASH:-}" "token contract" \
+  || { log ERROR "Aborting deployment: token WASM integrity check failed"; exit 1; }
+verify_wasm_integrity "$GOV_WASM" "${EXPECTED_GOV_HASH:-}" "governance contract" \
+  || { log ERROR "Aborting deployment: governance WASM integrity check failed"; exit 1; }
+
 # ─── Derive admin address ────────────────────────────────────────────────────
 ADMIN_ADDRESS=$(stellar keys address --secret-key "$STELLAR_SECRET_KEY" 2>/dev/null || \
   stellar keys address "$STELLAR_SECRET_KEY") \

@@ -5,6 +5,7 @@
 
 import axios from 'axios';
 import { createHmac } from 'crypto';
+import * as https from 'https';
 import { NotificationService, WebhookPayload } from '../src/notificationService';
 
 jest.mock('axios');
@@ -395,5 +396,210 @@ describe('consecutive poll failures', () => {
     const result = await svc.pollEvents(); // success — should reset
 
     expect(result).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fuzz testing — malformed Horizon event payloads
+// ---------------------------------------------------------------------------
+
+describe('fuzz: malformed Horizon event payloads', () => {
+  // Deterministic PRNG (mulberry32) so failures are reproducible.
+  const makeRng = (seed: number) => {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  const rng = makeRng(0x608f022);
+  const pick = <T>(items: T[]): T => items[Math.floor(rng() * items.length)];
+  const randomInt = (max: number) => Math.floor(rng() * max);
+
+  const randomString = (maxLen = 24): string => {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-{}[]":,<>\\/\u0000\u001f\u2028';
+    const len = randomInt(maxLen);
+    let out = '';
+    for (let i = 0; i < len; i++) out += alphabet[randomInt(alphabet.length)];
+    return out;
+  };
+
+  const randomValue = (depth = 0): unknown => {
+    const kind = randomInt(depth > 2 ? 6 : 8);
+    switch (kind) {
+      case 0:
+        return null;
+      case 1:
+        return rng() < 0.5;
+      case 2:
+        return randomInt(1_000_000) - 500_000;
+      case 3:
+        return rng() * 1e9;
+      case 4:
+        return randomString();
+      case 5:
+        return undefined;
+      case 6:
+        return Array.from({ length: randomInt(4) }, () => randomValue(depth + 1));
+      default: {
+        const obj: Record<string, unknown> = {};
+        for (let i = 0; i < randomInt(4); i++) obj[randomString(8)] = randomValue(depth + 1);
+        return obj;
+      }
+    }
+  };
+
+  const randomEventObject = (): Record<string, unknown> => {
+    const obj: Record<string, unknown> = {};
+    const fields = ['contractId', 'event', 'ledger', 'data', 'txHash', 'pagingToken', 'topic', 'value'];
+    for (const field of fields) {
+      if (rng() < 0.6) obj[field] = randomValue();
+    }
+    return obj;
+  };
+
+  const randomPayload = (): unknown => {
+    const kind = randomInt(10);
+    switch (kind) {
+      case 0:
+        return randomEventObject();
+      case 1:
+        return Array.from({ length: randomInt(5) }, () => randomEventObject());
+      case 2:
+        return { events: Array.from({ length: randomInt(5) }, () => randomEventObject()) };
+      case 3:
+        return { events: randomValue() };
+      case 4:
+        return randomString(64);
+      case 5:
+        return randomInt(1000);
+      case 6:
+        return null;
+      case 7:
+        return undefined;
+      case 8:
+        return [randomValue(), randomValue()];
+      default:
+        return { events: [randomEventObject(), randomValue()] };
+    }
+  };
+
+  const isWellFormedEvent = (event: unknown): event is WebhookPayload => {
+    if (event === null || typeof event !== 'object' || Array.isArray(event)) return false;
+    const e = event as Record<string, unknown>;
+    return (
+      typeof e.contractId === 'string' &&
+      e.contractId.length > 0 &&
+      typeof e.event === 'string' &&
+      e.event.length > 0 &&
+      typeof e.ledger === 'number' &&
+      Number.isFinite(e.ledger) &&
+      e.data !== undefined
+    );
+  };
+
+  it('never throws or crashes on random Horizon event payloads', async () => {
+    const ITERATIONS = 250;
+
+    for (let i = 0; i < ITERATIONS; i++) {
+      const payload = randomPayload();
+      mockedAxios.post.mockReset();
+      mockedAxios.post.mockResolvedValueOnce({ data: payload });
+      mockedAxios.post.mockResolvedValue({ status: 200 });
+
+      const svc = new NotificationService(BASE_CONFIG);
+
+      // pollEvents must never throw, regardless of payload shape.
+      let events: unknown;
+      await expect(
+        (async () => {
+          events = await svc.pollEvents();
+        })()
+      ).resolves.toBeUndefined();
+
+      expect(Array.isArray(events)).toBe(true);
+
+      // runOnce must also never throw.
+      mockedAxios.post.mockReset();
+      mockedAxios.post.mockResolvedValueOnce({ data: payload });
+      mockedAxios.post.mockResolvedValue({ status: 200 });
+      await expect(svc.runOnce()).resolves.toBeUndefined();
+    }
+  });
+
+  it('logs malformed events at WARN and skips them without delivering or retrying', async () => {
+    const malformedPayloads: unknown[] = [
+      { events: [null] },
+      { events: [42] },
+      { events: ['not-an-event'] },
+      { events: [{ contractId: 'CONTRACT_ABC' }] },
+      { events: [{ contractId: 'CONTRACT_ABC', event: 'vote_cast' }] },
+      { events: [{ contractId: 123, event: 'vote_cast', ledger: 1, data: {} }] },
+      { events: [{ contractId: 'CONTRACT_ABC', event: 'vote_cast', ledger: 'one', data: {} }] },
+      { events: [{ contractId: 'CONTRACT_ABC', event: 'vote_cast', ledger: NaN, data: {} }] },
+      { events: [{ contractId: '', event: 'vote_cast', ledger: 1, data: {} }] },
+      { events: [{ contractId: 'CONTRACT_ABC', event: '', ledger: 1, data: {} }] },
+      { events: [{ contractId: 'CONTRACT_ABC', event: 'vote_cast', ledger: 1 }] },
+      { events: [{ contractId: 'CONTRACT_ABC', event: 'vote_cast', ledger: 1, data: null }] },
+      { events: [{}] },
+      { events: [[]] },
+      { events: [{ contractId: 'CONTRACT_ABC', event: 'vote_cast', ledger: 1, data: { nested: { deep: [1, 2, 3] } } }] },
+    ];
+
+    for (const payload of malformedPayloads) {
+      mockedAxios.post.mockReset();
+      mockedAxios.post.mockResolvedValueOnce({ data: payload });
+      mockedAxios.post.mockResolvedValue({ status: 200 });
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const svc = new NotificationService(BASE_CONFIG);
+      const events = await svc.pollEvents();
+
+      // Malformed events are filtered out of the returned list.
+      for (const event of events) {
+        expect(isWellFormedEvent(event)).toBe(true);
+      }
+
+      // No webhook delivery should occur for malformed events.
+      expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+
+      // Malformed entries must be logged at WARN level.
+      const warnMessages = warnSpy.mock.calls.map(([msg]) => String(msg));
+      expect(warnMessages.some((msg) => /malformed|invalid|skipping/i.test(msg))).toBe(true);
+
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('does not retry malformed events (single poll call, no webhook retries)', async () => {
+    const payload = { events: [{ contractId: 'CONTRACT_ABC', event: 'vote_cast', ledger: 'bad', data: {} }] };
+    mockedAxios.post.mockReset();
+    mockedAxios.post.mockResolvedValueOnce({ data: payload });
+    mockedAxios.post.mockResolvedValue({ status: 200 });
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const svc = new NotificationService(BASE_CONFIG);
+    await svc.runOnce();
+
+    // Only the single poll request; malformed event is skipped, not retried or delivered.
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it('handles deeply nested and oversized payloads without crashing', async () => {
+    let nested: unknown = { contractId: 'CONTRACT_ABC', event: 'vote_cast', ledger: 1, data: {} };
+    for (let i = 0; i < 50; i++) nested = { events: [nested] };
+
+    mockedAxios.post.mockReset();
+    mockedAxios.post.mockResolvedValueOnce({ data: nested });
+    mockedAxios.post.mockResolvedValue({ status: 200 });
+
+    const svc = new NotificationService(BASE_CONFIG);
+    await expect(svc.pollEvents()).resolves.toEqual([]);
   });
 });
