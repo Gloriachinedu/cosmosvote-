@@ -134,6 +134,13 @@ impl TokenContract {
         TokenStorage::decimals(&env)
     }
 
+    /// Return the off-chain token metadata URI (SEP-41).
+    ///
+    /// Returns an empty string when no metadata URI has been configured.
+    pub fn metadata_uri(env: Env) -> String {
+        TokenStorage::metadata_uri(&env)
+    }
+
     // -----------------------------------------------------------------------
     // Transfers
     // -----------------------------------------------------------------------
