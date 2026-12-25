@@ -35,6 +35,7 @@ graph LR
 
 TypeScript service that:
 - Loads configuration from environment variables
+- Calls the contract's `ping` health check before each poll, skipping it if the contract is paused, uninitialized or unreachable
 - Polls for expired proposals
 - Submits finalization transactions
 - Handles errors and retries

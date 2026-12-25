@@ -80,6 +80,25 @@ The `frontend-csp` test suite includes a regression test covering dynamic style 
 - It loads `dist/index.html` in a DOM environment, injects a `<style>` element at runtime, and asserts the element carries the same nonce as `<meta name="csp-nonce">`.
 - It fails if the runtime patch is removed or if any dynamically created `<style>` tag is left without a nonce.
 
+## Subresource Integrity (SRI)
+
+The app loads **no external CDN scripts or stylesheets**. All JavaScript, CSS, fonts, and other assets are bundled by Vite and served same-origin, so `frontend/index.html` contains no `<script src="https://...">` or `<link rel="stylesheet" href="https://...">` references to third-party origins. This is a deliberate security property: without third-party resource loads, a compromised CDN cannot inject malicious code into the page, and the CSP can keep `script-src`/`style-src` restricted to `'self'` and nonces.
+
+If a future change requires loading an external resource, it **must**:
+
+- Pin an `integrity` attribute containing a `sha384` hash of the exact resource contents, and
+- Include `crossorigin="anonymous"` so the browser can perform the SRI check.
+
+Example:
+
+```html
+<script src="https://cdn.example.com/lib.min.js"
+        integrity="sha384-<base64-hash>"
+        crossorigin="anonymous"></script>
+```
+
+CI enforces this with a check that scans `frontend/index.html` for any external `src`/`href` (absolute `http(s)://` or protocol-relative `//` URLs) and fails the build if one is present without both a `sha384` `integrity` attribute and `crossorigin="anonymous"`.
+
 ## Wallet / XSS considerations
 
 - Ensure any dynamic text (proposal titles, descriptions) is escaped before being injected into HTML contexts.
