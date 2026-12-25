@@ -100,3 +100,96 @@ jobs:
         run: |
           echo "::error::Terraform plan failed for ${{ matrix.environment }}."
           exit 1
+
+  report-ci-failure:
+    name: Report CI failure
+    needs: drift-detection
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - name: Create or update ci-failure issue
+        if: needs.drift-detection.result == 'failure'
+        uses: actions/github-script@v7
+        env:
+          WORKFLOW_NAME: Terraform Drift Detection
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const label = 'ci-failure';
+            const title = `[CI Failure] ${process.env.WORKFLOW_NAME}`;
+            const body = [
+              `Scheduled workflow **${process.env.WORKFLOW_NAME}** failed.`,
+              '',
+              `- Run: ${process.env.RUN_URL}`,
+              `- Branch: \`${context.ref}\``,
+              `- Commit: \`${context.sha}\``,
+              `- Trigger: \`${context.eventName}\``,
+            ].join('\n');
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+              per_page: 100,
+            });
+            const existing = issues.find((issue) => issue.title === title);
+
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Still failing: ${process.env.RUN_URL}`,
+              });
+              core.info(`Updated existing issue #${existing.number}`);
+            } else {
+              const { data: created } = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: [label],
+                assignees: [context.repo.owner],
+              });
+              core.info(`Created issue #${created.number}`);
+            }
+
+      - name: Close ci-failure issue on success
+        if: needs.drift-detection.result == 'success'
+        uses: actions/github-script@v7
+        env:
+          WORKFLOW_NAME: Terraform Drift Detection
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const label = 'ci-failure';
+            const title = `[CI Failure] ${process.env.WORKFLOW_NAME}`;
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+              per_page: 100,
+            });
+            const existing = issues.find((issue) => issue.title === title);
+
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Workflow passed again: ${process.env.RUN_URL}`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                state: 'closed',
+              });
+              core.info(`Closed issue #${existing.number}`);
+            }

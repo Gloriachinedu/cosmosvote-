@@ -1,0 +1,122 @@
+name: CI Failure Issue
+
+on:
+  workflow_call:
+    inputs:
+      workflow_name:
+        description: 'Name of the workflow that failed or passed'
+        required: true
+        type: string
+      run_url:
+        description: 'URL of the workflow run'
+        required: true
+        type: string
+      commit_sha:
+        description: 'Commit SHA of the workflow run'
+        required: true
+        type: string
+      status:
+        description: 'Outcome of the workflow run (failure or success)'
+        required: true
+        type: string
+      maintainer:
+        description: 'GitHub login to assign issues to (defaults to repository owner)'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      github_token:
+        description: 'Token with issues:write permission'
+        required: false
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  manage-issue:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create or close CI failure issue
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.github_token || github.token }}
+          script: |
+            const workflowName = '${{ inputs.workflow_name }}';
+            const runUrl = '${{ inputs.run_url }}';
+            const commitSha = '${{ inputs.commit_sha }}';
+            const status = '${{ inputs.status }}';
+            const maintainerInput = '${{ inputs.maintainer }}';
+            const maintainer = maintainerInput || context.repo.owner;
+            const label = 'ci-failure';
+            const marker = `[ci-failure] ${workflowName}`;
+
+            const { owner, repo } = context.repo;
+
+            // Find existing open issues labelled ci-failure whose title contains the workflow marker
+            const searchQuery = `repo:${owner}/${repo} is:issue is:open label:"${label}" in:title "${workflowName}"`;
+            const searchResult = await github.rest.search.issuesAndPullRequests({
+              q: searchQuery,
+              per_page: 100,
+            });
+
+            const matchingIssues = searchResult.data.items.filter((issue) =>
+              issue.title.includes(marker)
+            );
+
+            if (status === 'failure') {
+              if (matchingIssues.length > 0) {
+                core.info(`Existing open issue #${matchingIssues[0].number} found for "${workflowName}"; skipping creation.`);
+                return;
+              }
+
+              const timestamp = new Date().toISOString();
+              const body = [
+                `## Scheduled CI Failure`,
+                ``,
+                `The scheduled workflow **${workflowName}** failed.`,
+                ``,
+                `- **Workflow:** ${workflowName}`,
+                `- **Run URL:** ${runUrl}`,
+                `- **Commit SHA:** \`${commitSha}\``,
+                `- **Timestamp (UTC):** ${timestamp}`,
+                ``,
+                `This issue was created automatically. It will be closed automatically when the workflow passes again.`,
+              ].join('\n');
+
+              const created = await github.rest.issues.create({
+                owner,
+                repo,
+                title: `${marker} failed`,
+                body,
+                labels: [label],
+                assignees: [maintainer],
+              });
+
+              core.info(`Created issue #${created.data.number} for "${workflowName}".`);
+            } else if (status === 'success') {
+              if (matchingIssues.length === 0) {
+                core.info(`No open issue found for "${workflowName}"; nothing to close.`);
+                return;
+              }
+
+              for (const issue of matchingIssues) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: `The workflow **${workflowName}** passed again. Closing this issue.\n\n- **Passing run:** ${runUrl}\n- **Commit SHA:** \`${commitSha}\``,
+                });
+
+                await github.rest.issues.update({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  state: 'closed',
+                });
+
+                core.info(`Closed issue #${issue.number} for "${workflowName}".`);
+              }
+            } else {
+              core.info(`Status "${status}" is neither failure nor success; no action taken.`);
+            }

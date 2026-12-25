@@ -30,6 +30,18 @@ jobs:
         working-directory: keeper-service
         run: npm ci
 
+      - name: Build
+        working-directory: keeper-service
+        run: npm run build
+
+      - name: Run smoke test
+        working-directory: keeper-service
+        env:
+          NETWORK: 'local'
+          SOROBAN_RPC_URL: 'http://localhost:8000/soroban/rpc'
+          LOG_LEVEL: 'debug'
+        run: npm test
+
       - name: Run keeper service (single pass)
         working-directory: keeper-service
         env:
@@ -43,8 +55,20 @@ jobs:
           LOG_LEVEL: ${{ github.event.inputs.log_level || 'info' }}
         run: |
           # Run once and exit (workflow will re-run on schedule)
-          npm run build
           timeout 5m npm start || true
+
+      - name: Notify team on failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            curl -sS -X POST -H 'Content-Type: application/json' \
+              --data "{\"text\":\"Keeper service smoke test failed in run ${{ github.run_number }}: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
+              "$SLACK_WEBHOOK_URL" || true
+          else
+            echo "SLACK_WEBHOOK_URL not configured; skipping alert"
+          fi
 
       - name: Upload logs
         if: always()

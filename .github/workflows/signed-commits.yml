@@ -1,0 +1,37 @@
+name: Signed Commits
+
+# Verifies that the commit landing on a protected branch (the merge commit)
+# carries a signature GitHub can verify. Complements the "Require signed
+# commits" branch protection rule. See CONTRIBUTING.md for signing setup.
+on:
+  push:
+    branches:
+      - main
+      - 'release/**'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-signature:
+    name: Verify merge commit signature
+    # Branch deletions have no commit to verify.
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check commit signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          RESULT=$(gh api "repos/$REPO/commits/$SHA" \
+            --jq '"\(.commit.verification.verified) \(.commit.verification.reason)"')
+          VERIFIED=${RESULT%% *}
+          REASON=${RESULT#* }
+          if [ "$VERIFIED" != "true" ]; then
+            echo "::error::Commit $SHA is not signed with a verified signature (reason: $REASON). See 'Signing Commits' in CONTRIBUTING.md."
+            exit 1
+          fi
+          echo "Commit $SHA has a verified signature."

@@ -99,7 +99,7 @@ If the admin private key is lost and you have a multisig setup:
 
 ## Faucet Database (SQLite WAL Mode)
 
-The faucet service stores its state in a SQLite database that runs in **WAL (Write-Ahead Logging) mode**. In WAL mode, committed transactions are first appended to a `-wal` sidecar file and only later merged back into the main database file during a *checkpoint*.
+The faucet service stores its claim records in a SQLite database (`faucet.sqlite`) that runs in **WAL (Write-Ahead Logging) mode**. In WAL mode, committed transactions are first appended to a `-wal` sidecar file and only later merged back into the main database file during a *checkpoint*.
 
 To keep the WAL from growing unboundedly across crashes or container restarts, the faucet performs a checkpoint in two situations:
 
@@ -108,19 +108,179 @@ To keep the WAL from growing unboundedly across crashes or container restarts, t
 | Graceful shutdown (SIGINT/SIGTERM) | `PRAGMA wal_checkpoint(TRUNCATE)` is executed before the process exits, flushing the WAL into the main DB file and truncating the `-wal` file to zero bytes |
 | WAL grows beyond 1 000 pages | A checkpoint is triggered automatically so the WAL does not grow without bound during long-running operation |
 
-### Implications for Backups
+### Persistent Storage in Docker Compose
 
-- **Preferred: checkpoint, then copy.** Stop the faucet gracefully (or otherwise ensure a checkpoint has run) so the `-wal` file is truncated, then copy only the main database file. This yields a single, self-contained snapshot.
-- **Copying a live database:** if you cannot stop the faucet, you must copy the database file **together with** its `-wal` and `-shm` sidecar files (e.g. `faucet.db`, `faucet.db-wal`, `faucet.db-shm`). Copying only the main file while the WAL contains unmerged transactions will produce an inconsistent or stale backup.
-- **Restoring:** place the main database file and any `-wal`/`-shm` files back in the same directory. SQLite will replay the WAL on the next open and checkpoint it automatically.
+The faucet container writes its database to a named Docker volume so that claim records survive container replacement, `docker compose down`, and image upgrades. The relevant configuration in `docker-compose.yml` is:
+
+```yaml
+services:
+  faucet:
+    image: cosmosvote/faucet:latest
+    volumes:
+      - faucet-data:/data          # named volume holding faucet.sqlite
+    environment:
+      - FAUCET_DB_PATH=/data/faucet.sqlite
+    restart: unless-stopped
+
+volumes:
+  faucet-data:                     # managed by Docker; persists across `down`/`up`
+```
+
+Key points:
+
+- `faucet-data` is a **named volume**, not a bind mount. It lives under `/var/lib/docker/volumes/<project>_faucet-data/_data` on the host and is **not** removed by `docker compose down` (only `docker compose down -v` deletes it — never run that in production without a backup).
+- The database file inside the volume is `faucet.sqlite`, with sidecars `faucet.sqlite-wal` and `faucet.sqlite-shm` while the faucet is running.
+- The volume name is prefixed with the Compose project name (by default the directory name). Use `docker volume ls` to find the exact name, or set `name: faucet-data` explicitly under `volumes:` to pin it.
+
+### Inspecting the Volume
 
 ```bash
-# Safe backup of a stopped faucet (WAL already truncated)
-cp faucet.db backups/faucet-$(date +%Y%m%d).db
+# Find the volume name
+docker volume ls | grep faucet
 
-# Backup of a live faucet: include WAL sidecars
-cp faucet.db faucet.db-wal faucet.db-shm backups/
+# Inspect volume metadata and mountpoint
+docker volume inspect <project>_faucet-data
+
+# List files inside the volume (via a throwaway container)
+docker run --rm -v <project>_faucet-data:/data alpine ls -la /data
+
+# Check database size and integrity without stopping the faucet
+docker compose exec faucet sqlite3 /data/faucet.sqlite "PRAGMA integrity_check;"
 ```
+
+### Backup Procedure
+
+#### Option A — Graceful stop (recommended)
+
+Stopping the faucet gracefully triggers `PRAGMA wal_checkpoint(TRUNCATE)`, so the `-wal` file is emptied and the main database file is a complete, self-contained snapshot.
+
+```bash
+# 1. Stop the faucet gracefully (SIGTERM -> checkpoint -> exit)
+docker compose stop faucet
+
+# 2. Copy the database out of the volume
+mkdir -p backups/
+docker run --rm \
+  -v <project>_faucet-data:/data:ro \
+  -v "$PWD/backups:/backup" \
+  alpine sh -c 'cp /data/faucet.sqlite /backup/faucet-$(date +%Y%m%d-%H%M%S).sqlite'
+
+# 3. Verify the backup is a valid SQLite database
+sqlite3 backups/faucet-*.sqlite "PRAGMA integrity_check;"
+
+# 4. Restart the faucet
+docker compose start faucet
+```
+
+#### Option B — Live backup (no downtime)
+
+If you cannot stop the faucet, you must copy the database file **together with** its `-wal` and `-shm` sidecar files. Copying only the main file while the WAL contains unmerged transactions will produce an inconsistent or stale backup. Prefer SQLite's online backup API when available:
+
+```bash
+# Online backup using sqlite3 .backup (safe while the faucet is running)
+docker compose exec faucet \
+  sqlite3 /data/faucet.sqlite ".backup '/data/faucet-backup.sqlite'"
+docker run --rm \
+  -v <project>_faucet-data:/data:ro \
+  -v "$PWD/backups:/backup" \
+  alpine sh -c 'mv /data/faucet-backup.sqlite /backup/faucet-$(date +%Y%m%d-%H%M%S).sqlite'
+
+# Fallback: raw copy of main file + WAL sidecars (must be copied together)
+docker run --rm \
+  -v <project>_faucet-data:/data:ro \
+  -v "$PWD/backups:/backup" \
+  alpine sh -c 'cp /data/faucet.sqlite /data/faucet.sqlite-wal /data/faucet.sqlite-shm /backup/ 2>/dev/null || true'
+```
+
+> **Note:** the raw-copy fallback is only consistent if no writes occur during the copy. For a busy faucet, use `.backup` or Option A.
+
+#### Automated backup script
+
+`scripts/backup-faucet-db.sh` automates the graceful-stop backup (Option A) with timestamped filenames, integrity verification, and retention pruning:
+
+```bash
+# Run a backup (defaults: 7 days retention, ./backups output dir)
+bash scripts/backup-faucet-db.sh
+
+# Custom output directory and retention
+BACKUP_DIR=/mnt/backups RETENTION_DAYS=30 bash scripts/backup-faucet-db.sh
+```
+
+Schedule it with cron, e.g. daily at 02:00:
+
+```cron
+0 2 * * * cd /opt/cosmosvote && BACKUP_DIR=/mnt/backups bash scripts/backup-faucet-db.sh >> /var/log/faucet-backup.log 2>&1
+```
+
+### Restore Procedure
+
+Restoring replaces the database inside the `faucet-data` volume. Always stop the faucet first so no process holds the file open.
+
+```bash
+# 1. Stop the faucet
+docker compose stop faucet
+
+# 2. (Optional) Preserve the current database before overwriting it
+docker run --rm \
+  -v <project>_faucet-data:/data:ro \
+  -v "$PWD/backups:/backup" \
+  alpine sh -c 'cp /data/faucet.sqlite /backup/pre-restore-$(date +%Y%m%d-%H%M%S).sqlite'
+
+# 3. Copy the backup into the volume, removing stale WAL sidecars
+docker run --rm \
+  -v <project>_faucet-data:/data \
+  -v "$PWD/backups:/backup:ro" \
+  alpine sh -c '
+    rm -f /data/faucet.sqlite-wal /data/faucet.sqlite-shm
+    cp /backup/faucet-YYYYMMDD-HHMMSS.sqlite /data/faucet.sqlite
+    chown 1000:1000 /data/faucet.sqlite 2>/dev/null || true
+  '
+
+# 4. Verify the restored database before starting the faucet
+docker run --rm \
+  -v <project>_faucet-data:/data:ro \
+  alpine sh -c 'apk add --no-cache sqlite >/dev/null && sqlite3 /data/faucet.sqlite "PRAGMA integrity_check;"'
+
+# 5. Start the faucet
+docker compose start faucet
+```
+
+If you restored a raw live copy that included `-wal`/`-shm` files, place all three files back in the same directory; SQLite will replay the WAL on the next open and checkpoint it automatically.
+
+### Verifying a Restore
+
+After starting the faucet, confirm the restored data is intact:
+
+```bash
+# 1. Integrity check passes ("ok")
+docker compose exec faucet sqlite3 /data/faucet.sqlite "PRAGMA integrity_check;"
+
+# 2. Row counts match the backup
+docker compose exec faucet sqlite3 /data/faucet.sqlite \
+  "SELECT COUNT(*) FROM claims;"
+
+# 3. Faucet health endpoint responds
+curl -fsS http://localhost:8080/health
+
+# 4. Spot-check a known claim record from the backup
+docker compose exec faucet sqlite3 /data/faucet.sqlite \
+  "SELECT * FROM claims ORDER BY rowid DESC LIMIT 5;"
+```
+
+A restore is verified when `PRAGMA integrity_check` returns `ok`, the `claims` row count matches the backup, the health endpoint returns 200, and recent claim records are present.
+
+### Migrating the Database Between Hosts
+
+1. **On the source host**, take a graceful backup (Option A above) and copy the resulting `.sqlite` file to the destination host (e.g. `scp backups/faucet-*.sqlite user@new-host:/opt/cosmosvote/backups/`).
+2. **On the destination host**, bring up the Compose stack once so Docker creates the `faucet-data` volume, then stop the faucet:
+   ```bash
+   docker compose up -d faucet && docker compose stop faucet
+   ```
+3. **Load the backup into the volume** using the restore procedure above (steps 3–5).
+4. **Verify** using the verification checklist above.
+5. **Decommission the source** only after verification succeeds; keep the source volume until the new host has served traffic for at least one backup cycle.
+
+> **Tip:** if the destination uses a different Compose project name, the volume name changes (`<new-project>_faucet-data`). Pin the volume name in `docker-compose.yml` (`volumes: faucet-data: { name: faucet-data }`) if you want the same volume name across hosts.
 
 ## Recommended Tooling
 
@@ -139,3 +299,5 @@ cp faucet.db faucet.db-wal faucet.db-shm backups/
 - [ ] Deployer key stored in secrets manager
 - [ ] Deployment log directory exists (`mkdir -p backups/`)
 - [ ] Target network RPC is reachable (`curl <rpc_url>/`)
+- [ ] Faucet `faucet-data` volume is configured in `docker-compose.yml` and a recent backup exists in `backups/`
+- [ ] Automated faucet backup (`scripts/backup-faucet-db.sh`) is scheduled and has been test-restored at least once

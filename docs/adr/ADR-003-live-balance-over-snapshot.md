@@ -83,4 +83,5 @@ A keeper previewing an upcoming vote should follow the same pattern: pass `propo
 
 - Token contract balance_at implementation: `contracts/token/src/storage.rs`
 - Integration tests demonstrating snapshot voting behavior
+- Frontend wallet/balance state is managed via Zustand (replacing React Context) — see [ADR-008: Frontend State Management](./ADR-008-frontend-state-management.md)
 
