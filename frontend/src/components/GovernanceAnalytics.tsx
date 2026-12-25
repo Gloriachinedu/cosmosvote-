@@ -101,6 +101,16 @@ function computeAnalytics(
       pct: turnoutPct(p),
     }));
 
+  // Quorum achievement rate: share of proposals with a quorum that reached it
+  const quorumAchievementRate =
+    allWithQuorum.length > 0
+      ? Math.round(
+          (allWithQuorum.filter(p => turnoutPct(p) >= 100).length / allWithQuorum.length) * 100,
+        )
+      : 0;
+
+  const healthScore = computeHealthScore(avgTurnout, passRate, quorumAchievementRate);
+
   // Wallet participation stats
   const walletVoteCount = votedMap.size;
   let walletTotalWeight = 0n;
@@ -435,6 +445,78 @@ export function GovernanceAnalytics({ proposals, decimals, votedMap, onRefresh }
           >
             ↻ Refresh
           </button>
+        </div>
+      </div>
+
+      {/* Governance Health Score — prominent composite metric */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '1rem',
+          flexWrap: 'wrap',
+          background: 'var(--bg-stat, #f8fafc)',
+          border: `2px solid ${healthScoreColor(data.healthScore)}`,
+          borderRadius: 12,
+          padding: '1rem 1.25rem',
+          marginBottom: '1.25rem',
+        }}
+        role="group"
+        aria-label={`Governance Health Score: ${data.healthScore} out of 100 (${healthScoreLabel(data.healthScore)})`}
+      >
+        <div
+          style={{
+            fontSize: '2.5rem',
+            fontWeight: 800,
+            lineHeight: 1,
+            color: healthScoreColor(data.healthScore),
+          }}
+          aria-hidden="true"
+        >
+          {data.healthScore}
+        </div>
+        <div style={{ flex: 1, minWidth: 180 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              fontSize: '0.95rem',
+              fontWeight: 600,
+              color: 'var(--text-primary, #1e293b)',
+            }}
+          >
+            <span>Governance Health Score</span>
+            <span
+              title={HEALTH_SCORE_FORMULA}
+              aria-label={HEALTH_SCORE_FORMULA}
+              tabIndex={0}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 16,
+                height: 16,
+                borderRadius: '50%',
+                border: '1px solid var(--border-color, #cbd5e1)',
+                fontSize: '0.65rem',
+                color: 'var(--text-muted, #64748b)',
+                cursor: 'help',
+                userSelect: 'none',
+              }}
+            >
+              i
+            </span>
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)', marginTop: 2 }}>
+            {healthScoreLabel(data.healthScore)} · out of 100 ·{' '}
+            <span style={{ color: healthScoreColor(data.healthScore), fontWeight: 600 }}>
+              {data.healthScore > 70 ? 'green (>70)' : data.healthScore >= 40 ? 'amber (40–70)' : 'red (<40)'}
+            </span>
+          </div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted, #94a3b8)', marginTop: 4 }}>
+            {HEALTH_SCORE_FORMULA}
+          </div>
         </div>
       </div>
 

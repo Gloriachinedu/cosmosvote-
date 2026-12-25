@@ -24,6 +24,9 @@ checkTlsEnforcement();
 // Initialize the append-only audit log for admin operations.
 auditLogger.init({ logPath: env.AUDIT_LOG_PATH });
 
+// Apply pending SQLite schema migrations (proposal comments, faucet claims, ...).
+runMigrations(env.DATABASE_PATH);
+
 const service = new NotificationService({
   rpcUrl: env.STELLAR_RPC_URL,
   contractId: env.GOVERNANCE_CONTRACT_ID,
@@ -73,10 +76,21 @@ const compressionMiddleware = compression({
   },
 });
 
+// Off-chain proposal discussion comments (POST/GET /proposals/:id/comments).
+const proposalCommentsRouter = createProposalCommentsRouter({
+  dbPath: env.DATABASE_PATH,
+});
+
+// Faucet claim history per wallet (GET /faucet/history/:address).
+const faucetHistoryRouter = createFaucetHistoryRouter({
+  dbPath: env.DATABASE_PATH,
+});
+
 const healthServer = createHealthServer(
   () => service.checkReadiness(),
   securityHeaders,
   compressionMiddleware,
+  [proposalCommentsRouter, faucetHistoryRouter],
 );
 
 // ---------------------------------------------------------------------------

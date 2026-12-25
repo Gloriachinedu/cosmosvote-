@@ -11,6 +11,108 @@ import { config } from './config';
 import { sanitizeWalletMessage } from './utils';
 import type { Proposal, VoteRecord, TreasuryInfo, ProposalComment } from './types';
 
+// ---------------------------------------------------------------------------
+// Backend API helpers (off-chain data: comments, faucet history)
+// ---------------------------------------------------------------------------
+
+export interface PaginatedComments {
+  comments: ProposalComment[];
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+export interface FaucetClaimRecord {
+  amount: string;
+  timestamp: number;
+  txHash: string;
+}
+
+function backendUrl(path: string): string {
+  const base = config.backendUrl.replace(/\/+$/, '');
+  return `${base}${path}`;
+}
+
+async function parseErrorResponse(response: Response, context: string): Promise<Error> {
+  let detail = '';
+  try {
+    const body = await response.json();
+    detail = body?.error ?? body?.message ?? JSON.stringify(body);
+  } catch {
+    try {
+      detail = await response.text();
+    } catch {
+      detail = '';
+    }
+  }
+  return new Error(
+    `${context} failed with HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
+  );
+}
+
+export async function fetchProposalComments(
+  proposalId: number,
+  page = 1,
+  limit = 20,
+): Promise<PaginatedComments> {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  const response = await fetch(
+    backendUrl(`/proposals/${encodeURIComponent(String(proposalId))}/comments?${params.toString()}`),
+  );
+  if (!response.ok) {
+    throw await parseErrorResponse(response, 'Fetching proposal comments');
+  }
+  const data = await response.json();
+  const comments: ProposalComment[] = Array.isArray(data?.comments)
+    ? data.comments
+    : Array.isArray(data)
+      ? data
+      : [];
+  const total = typeof data?.total === 'number' ? data.total : comments.length;
+  const resolvedPage = typeof data?.page === 'number' ? data.page : page;
+  const resolvedLimit = typeof data?.limit === 'number' ? data.limit : limit;
+  const hasMore =
+    typeof data?.hasMore === 'boolean'
+      ? data.hasMore
+      : resolvedPage * resolvedLimit < total;
+  return { comments, total, page: resolvedPage, limit: resolvedLimit, hasMore };
+}
+
+export async function submitProposalComment(
+  proposalId: number,
+  walletAddress: string,
+  content: string,
+): Promise<ProposalComment> {
+  const response = await fetch(
+    backendUrl(`/proposals/${encodeURIComponent(String(proposalId))}/comments`),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ walletAddress, content }),
+    },
+  );
+  if (!response.ok) {
+    throw await parseErrorResponse(response, 'Submitting proposal comment');
+  }
+  const data = await response.json();
+  return (data?.comment ?? data) as ProposalComment;
+}
+
+export async function fetchFaucetHistory(address: string): Promise<FaucetClaimRecord[]> {
+  const response = await fetch(
+    backendUrl(`/faucet/history/${encodeURIComponent(address)}`),
+  );
+  if (!response.ok) {
+    throw await parseErrorResponse(response, 'Fetching faucet claim history');
+  }
+  const data = await response.json();
+  if (Array.isArray(data)) return data as FaucetClaimRecord[];
+  if (Array.isArray(data?.history)) return data.history as FaucetClaimRecord[];
+  if (Array.isArray(data?.claims)) return data.claims as FaucetClaimRecord[];
+  return [];
+}
+
 const server = new SorobanRpc.Server(config.rpcUrl);
 
 // ---------------------------------------------------------------------------
