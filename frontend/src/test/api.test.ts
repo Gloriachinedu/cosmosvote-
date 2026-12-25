@@ -53,8 +53,11 @@ import {
   fetchDelegation,
   fetchDelegatedWeight,
   castVote,
+  cancelProposal,
+  createProposal,
   SimulationError,
 } from '../api';
+import { sanitizeWalletMessage } from '../utils';
 
 const ADDRESS = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN';
 
@@ -280,5 +283,124 @@ describe('castVote', () => {
     await expect(castVote(ADDRESS, 1, 'No', signTx)).rejects.toBeInstanceOf(
       SimulationError
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// simulateCall malformed RPC response handling
+// ---------------------------------------------------------------------------
+
+describe('simulateCall malformed RPC responses', () => {
+  const malformedResponses: Array<[string, unknown]> = [
+    ['null response', null],
+    ['undefined response', undefined],
+    ['non-object response', 'not-an-object'],
+    ['numeric response', 42],
+    ['missing result', {}],
+    ['null result', { result: null }],
+    ['result without retval', { result: {} }],
+    ['result with non-object retval', { result: { retval: 'oops' } }],
+    ['malformed error object', { error: { code: 123, message: 'internal-secret-detail' } }],
+    ['error as non-string object', { error: { nested: { secret: 'leak-me' } } }],
+  ];
+
+  it.each(malformedResponses)(
+    'throws SimulationError for %s',
+    async (_label, response) => {
+      simulateTransaction.mockResolvedValue(response);
+      await expect(fetchProposalCount()).rejects.toBeInstanceOf(SimulationError);
+    }
+  );
+
+  it('does not leak internal RPC response details in the error message', async () => {
+    simulateTransaction.mockResolvedValue({
+      error: { code: 123, message: 'internal-secret-detail' },
+    });
+    let caught: unknown;
+    try {
+      await fetchProposalCount();
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(SimulationError);
+    const message = (caught as Error).message;
+    expect(message).not.toContain('internal-secret-detail');
+    expect(message).not.toContain('123');
+  });
+
+  it('does not leak raw response payload for unexpected structures', async () => {
+    simulateTransaction.mockResolvedValue({ result: { retval: 'raw-secret-payload' } });
+    let caught: unknown;
+    try {
+      await fetchProposalCount();
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(SimulationError);
+    expect((caught as Error).message).not.toContain('raw-secret-payload');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Wallet message sanitization for user-generated string fields
+// ---------------------------------------------------------------------------
+
+describe('wallet message sanitization for contract call fields', () => {
+  const signTx = vi.fn().mockResolvedValue('signed-xdr');
+
+  beforeEach(() => {
+    getAccount.mockResolvedValue({ sequenceNumber: () => '1' });
+    simulateTransaction.mockResolvedValue(success(nativeToScVal(1, { type: 'u32' })));
+  });
+
+  it('sanitizes the cancellation reason before building the contract call', async () => {
+    const rawReason = '  reason\u0000 with\ncontrol\tchars  ';
+    const expected = sanitizeWalletMessage(rawReason);
+    const spy = vi.spyOn(
+      await import('../utils'),
+      'sanitizeWalletMessage'
+    );
+    await cancelProposal(ADDRESS, 1, rawReason, signTx);
+    expect(spy).toHaveBeenCalledWith(rawReason);
+    expect(expected).not.toContain('\u0000');
+    spy.mockRestore();
+  });
+
+  it('sanitizes choice labels before building the contract call', async () => {
+    const rawLabels = ['  Yes\u0007 ', 'No\n'];
+    const spy = vi.spyOn(
+      await import('../utils'),
+      'sanitizeWalletMessage'
+    );
+    await createProposal(
+      ADDRESS,
+      'Title',
+      'Description',
+      rawLabels,
+      'https://example.com/discussion',
+      signTx
+    );
+    for (const label of rawLabels) {
+      expect(spy).toHaveBeenCalledWith(label);
+    }
+    spy.mockRestore();
+  });
+
+  it('sanitizes the discussion URL before building the contract call', async () => {
+    const rawUrl = 'https://example.com/discussion\u0000?x=1';
+    const spy = vi.spyOn(
+      await import('../utils'),
+      'sanitizeWalletMessage'
+    );
+    await createProposal(
+      ADDRESS,
+      'Title',
+      'Description',
+      ['Yes', 'No'],
+      rawUrl,
+      signTx
+    );
+    expect(spy).toHaveBeenCalledWith(rawUrl);
+    spy.mockRestore();
   });
 });

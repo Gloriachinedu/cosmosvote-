@@ -20,7 +20,7 @@ Be respectful, inclusive, and constructive. We follow the [Contributor Covenant]
 
 ### Reporting Bugs
 
-Open a GitHub Issue with:
+Open a GitHub Issue using the [bug report template](.github/ISSUE_TEMPLATE/bug_report.md). Include:
 - A clear title and description
 - Steps to reproduce
 - Expected vs actual behavior
@@ -28,7 +28,19 @@ Open a GitHub Issue with:
 
 ### Suggesting Features
 
-Open a GitHub Discussion or Issue tagged `enhancement`. Describe the use case and proposed API.
+Open a GitHub Discussion or Issue tagged `enhancement` using the [feature request template](.github/ISSUE_TEMPLATE/feature_request.md). Describe the use case and proposed API.
+
+### Writing Good Issue Reports
+
+Well-written issues are triaged and resolved much faster. Whether you are filing a bug or a feature request, please:
+
+- **Use a clear, specific title** — e.g. `Quorum bypassed on abstain-only votes` rather than `Bug in voting`.
+- **Provide steps to reproduce** — a minimal, numbered sequence of actions that reliably triggers the problem.
+- **State expected vs. actual behavior** — describe what you expected to happen and what actually happened, including any error messages or logs.
+- **Include environment info** — Rust version (`rustc --version`), OS and version, contract/package version or commit SHA, and any relevant network or tooling details.
+- **Attach supporting evidence** — screenshots, transaction hashes, or minimal code snippets where helpful.
+
+The templates in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) prompt for all of this information automatically.
 
 ### Submitting Code
 
@@ -101,10 +113,12 @@ Open a GitHub Discussion or Issue tagged `enhancement`. Describe the use case an
 - [ ] State updates are covered by unit tests
 - [ ] Failure cases are covered by `try_*` tests
 - [ ] Every new `ContractError` variant has a test in `error_coverage_tests.rs` asserting its exact numeric code (100% error-variant coverage)
+- [ ] Any new `BREAKING CHANGE` entry in `CHANGELOG.md` has a corresponding test tagged `regression` (runnable via `cargo test regression`) added in the same PR
 - [ ] Property tests are added or updated for contract invariants
 - [ ] Events are emitted for relevant state changes
 - [ ] Storage schema changes are tracked in storage helpers
 - [ ] Documentation and README are updated if needed
+- [ ] **Blocking:** No secret, token, or webhook secret comparison uses `===` / `==` / `!==` / `!=`; all such comparisons go through the shared `timingSafeCompare` helper in `backend/src/secrets.ts` (backed by `crypto.timingSafeEqual`). Flag any non-timing-safe comparison as a blocking review issue.
 - [ ] `make fmt`, `make lint`, and `make test` pass
 - [ ] Platform-specific setup notes in `docs/GETTING_STARTED.md` are updated if the change affects local development on macOS, Linux, or Windows/WSL2
 
@@ -115,8 +129,74 @@ Open a GitHub Discussion or Issue tagged `enhancement`. Describe the use case an
 - [ ] Code is formatted (`make fmt-check`)
 - [ ] New features include tests
 - [ ] Bug fixes include a regression test
+- [ ] Any new `BREAKING CHANGE` entry in `CHANGELOG.md` includes a corresponding `regression`-tagged test (runnable via `cargo test regression`) in the same PR
 - [ ] Documentation updated if public API changed
+- [ ] `docs/system-architecture.md` updated if service interactions, protocols, or data flows changed
 - [ ] CHANGELOG.md updated under `[Unreleased]`
+
+## Changelog
+
+`CHANGELOG.md` follows the [Keep a Changelog 1.0.0](https://keepachangelog.com/en/1.0.0/) format and adheres to [Semantic Versioning](https://semver.org/). Every user-facing change must be recorded so the changelog can be parsed programmatically and used to generate release notes.
+
+### Adding an entry
+
+Add your entry under the `## [Unreleased]` heading, inside the category that best describes the change. Do **not** create a new version heading — maintainers do that at release time.
+
+```markdown
+## [Unreleased]
+
+### Added
+- Proposal delegation support (#42)
+
+### Fixed
+- Prevent quorum bypass on abstain-only votes (#57)
+```
+
+### Allowed categories
+
+Only the following Keep a Changelog categories may be used, in this order:
+
+| Category | Use for |
+|----------|---------|
+| `Added` | New features, APIs, or capabilities |
+| `Changed` | Changes to existing functionality or behavior |
+| `Deprecated` | Features that will be removed in an upcoming release |
+| `Removed` | Features removed in this release |
+| `Fixed` | Bug fixes |
+| `Security` | Vulnerability fixes or security-related hardening |
+
+### Entry line format
+
+Each entry is a single bullet line in the form:
+
+```
+- <Short imperative description> (#<PR number>)
+```
+
+- Start with `- ` (a hyphen and a single space).
+- Use the imperative mood and no trailing period: "Add proposal delegation support", not "Added proposal delegation support."
+- Always end the line with the PR number in parentheses: `(#123)`.
+- Keep the description on one line; put longer explanations in the PR description instead.
+
+### Mapping Conventional Commit types to categories
+
+| Commit type | Changelog category |
+|-------------|--------------------|
+| `feat` | `Added` |
+| `fix` | `Fixed` |
+| `perf` | `Changed` |
+| `refactor` | `Changed` |
+| `docs` | `Changed` (only if user-facing) |
+| `chore`, `ci`, `test` | Usually omitted unless user-facing |
+
+### Validation and automation
+
+- **CI validation:** Every PR runs a changelog lint step (`changelog-lint` or equivalent) that verifies `CHANGELOG.md` follows the Keep a Changelog structure — valid version headings, allowed category names, and well-formed entry lines with PR numbers. A malformed changelog fails CI and blocks merge.
+- **Draft entry generation:** A helper script (`scripts/changelog-draft.sh`) generates a draft `[Unreleased]` entry from merged PRs since the last release, grouped into the categories above based on PR titles. Run it locally to seed your entry, then review and edit the result before committing:
+
+  ```bash
+  ./scripts/changelog-draft.sh
+  ```
 
 ## Branch Protection Rules
 
@@ -125,6 +205,7 @@ The `main` branch is protected. Direct pushes to `main` are disabled. To merge c
 - **Require approvals:** At least 1 review approval is required.
 - **Require status checks to pass before merging:** CI checks (build, test, lint) must pass.
 - **Do not allow bypassing the above settings:** Administrators must also follow these rules.
+- **Require signed commits:** Commits on `main` and `release/*` must have a verified signature. See [Signing Commits](#signing-commits).
 - **Restrict force pushes:** Force pushes to `main` are not allowed.
 
 ### Enabling Branch Protection (For Admins)
@@ -135,8 +216,33 @@ To configure these rules via GitHub repository settings:
 4. Check **Require a pull request before merging**, and set **Require approvals** to 1.
 5. Check **Require status checks to pass before merging** and require your CI checks.
 6. Check **Do not allow bypassing the above settings**.
-7. Ensure **Allow force pushes** is unchecked.
-8. Click **Create** or **Save changes**.
+7. Check **Require signed commits** (after all maintainers have set up signing), and repeat for `release/*`.
+8. Ensure **Allow force pushes** is unchecked.
+9. Click **Create** or **Save changes**.
+
+## Signing Commits
+
+1. Generate a key, using an email verified on your GitHub account:
+   ```bash
+   gpg --full-generate-key
+   ```
+2. Find the key ID (the part after `rsa4096/` or `ed25519/`):
+   ```bash
+   gpg --list-secret-keys --keyid-format=long
+   ```
+3. Export the public key and add it under GitHub **Settings** > **SSH and GPG keys** > **New GPG key**:
+   ```bash
+   gpg --armor --export <KEY_ID>
+   ```
+4. Tell Git to sign every commit:
+   ```bash
+   git config --global user.signingkey <KEY_ID>
+   git config --global commit.gpgsign true
+   ```
+5. Check your latest commit with `git log --show-signature -1`. It should show **Verified** on GitHub after pushing.
+
+If signing fails with `Inappropriate ioctl for device`, run `export GPG_TTY=$(tty)`.
+To sign commits already on your branch, run `git rebase --force-rebase --gpg-sign upstream/main` and force-push the branch.
 
 ## License Compliance
 

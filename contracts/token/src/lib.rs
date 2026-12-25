@@ -2,6 +2,12 @@
 //!
 //! SEP-41-compatible governance token with balances, transfers,
 //! mint/burn, spending allowances, and admin controls.
+//!
+//! # Soroban Gotchas
+//!
+//! Before modifying this contract, review the Soroban-specific pitfalls guide
+//! at `docs/soroban-gotchas.md` (storage TTL expiry, instruction budgets,
+//! `no_std` constraints, WASM size limits, and more).
 
 #![no_std]
 
