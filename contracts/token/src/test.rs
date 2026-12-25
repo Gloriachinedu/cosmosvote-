@@ -399,6 +399,73 @@ fn test_metadata_custom_values() {
 }
 
 #[test]
+fn test_metadata_uri_default_is_empty() {
+    let env = Env::default();
+    let (token, _, _) = setup(&env);
+    assert_eq!(token.metadata_uri(), String::from_slice(&env, ""));
+}
+
+#[test]
+fn test_set_metadata_uri_by_admin() {
+    let env = Env::default();
+    let (token, admin, _) = setup(&env);
+    let uri = String::from_slice(&env, "https://example.com/token-metadata.json");
+
+    token.set_metadata_uri(&admin, &uri);
+    assert_eq!(token.metadata_uri(), uri);
+}
+
+#[test]
+fn test_set_metadata_uri_emits_event() {
+    let env = Env::default();
+    let (token, admin, _) = setup(&env);
+    let uri = String::from_slice(&env, "https://example.com/token-metadata.json");
+
+    token.set_metadata_uri(&admin, &uri);
+
+    let events = env.events().all();
+    let expected_topics: soroban_sdk::Vec<soroban_sdk::Val> = soroban_sdk::Vec::from_array(
+        &env,
+        [
+            soroban_sdk::Symbol::new(&env, "MetadataUriUpdated").into_val(&env),
+        ],
+    );
+    let found = events.iter().any(|(_, topics, _)| topics == expected_topics);
+    assert!(found, "MetadataUriUpdated event must be emitted");
+}
+
+#[test]
+fn test_set_metadata_uri_non_admin_fails() {
+    let env = Env::default();
+    let (token, _, user) = setup(&env);
+    let uri = String::from_slice(&env, "https://example.com/token-metadata.json");
+
+    let result = token.try_set_metadata_uri(&user, &uri);
+    assert_eq!(result, Err(Ok(ContractError::NotAdmin)));
+}
+
+#[test]
+fn test_set_metadata_uri_non_https_fails() {
+    let env = Env::default();
+    let (token, admin, _) = setup(&env);
+
+    for bad in [
+        "http://example.com/token-metadata.json",
+        "ftp://example.com/token-metadata.json",
+        "example.com/token-metadata.json",
+        "",
+    ] {
+        let uri = String::from_slice(&env, bad);
+        let result = token.try_set_metadata_uri(&admin, &uri);
+        assert_eq!(
+            result,
+            Err(Ok(ContractError::InvalidMetadataUri)),
+            "URI {bad:?} must be rejected"
+        );
+    }
+}
+
+#[test]
 fn test_delegate_and_get_delegation() {
     let env = Env::default();
     let (token, admin, user) = setup(&env);
@@ -950,4 +1017,174 @@ fn test_snapshot_recorded_at_multiple_ledgers() {
     assert_eq!(token.balance_at(&user, &20), 3_000_000);
     // Live balance also matches.
     assert_eq!(token.balance(&user), 3_000_000);
+}
+
+// ---------------------------------------------------------------------------
+// Account freeze (issue #577)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_freeze_and_unfreeze_account() {
+    let env = Env::default();
+    let (token, admin, user) = setup(&env);
+
+    assert!(!token.is_frozen(&user));
+
+    token.freeze_account(&admin, &user);
+    assert!(token.is_frozen(&user));
+
+    token.unfreeze_account(&admin, &user);
+    assert!(!token.is_frozen(&user));
+}
+
+#[test]
+fn test_freeze_account_non_admin_fails() {
+    let env = Env::default();
+    let (token, _, user) = setup(&env);
+    let target = Address::generate(&env);
+
+    let result = token.try_freeze_account(&user, &target);
+    assert_eq!(result, Err(Ok(ContractError::NotAdmin)));
+    assert!(!token.is_frozen(&target));
+}
+
+#[test]
+fn test_unfreeze_account_non_admin_fails() {
+    let env = Env::default();
+    let (token, admin, user) = setup(&env);
+    let target = Address::generate(&env);
+
+    token.freeze_account(&admin, &target);
+    let result = token.try_unfreeze_account(&user, &target);
+    assert_eq!(result, Err(Ok(ContractError::NotAdmin)));
+    assert!(token.is_frozen(&target));
+}
+
+#[test]
+fn test_frozen_account_cannot_transfer() {
+    let env = Env::default();
+    let (token, admin, user) = setup(&env);
+    let recipient = Address::generate(&env);
+
+    token.transfer(&admin, &user, &1_000_000i128);
+    token.freeze_account(&admin, &user);
+
+    let result = token.try_transfer(&user, &recipient, &100_000i128);
+    assert_eq!(result, Err(Ok(ContractError::AccountFrozen)));
+    assert_eq!(token.balance(&user), 1_000_000);
+    assert_eq!(token.balance(&recipient), 0);
+}
+
+#[test]
+fn test_frozen_account_cannot_be_transfer_from() {
+    let env = Env::default();
+    let (token, admin, user) = setup(&env);
+    let spender = Address::generate(&env);
+    let recipient = Address::generate(&env);
+    let expiry = Some(env.ledger().sequence() + 10);
+
+    token.transfer(&admin, &user, &1_000_000i128);
+    token.approve(&user, &spender, &500_000i128, &expiry);
+    token.freeze_account(&admin, &user);
+
+    let result = token.try_transfer_from(&spender, &user, &recipient, &100_000i128);
+    assert_eq!(result, Err(Ok(ContractError::AccountFrozen)));
+    assert_eq!(token.balance(&user), 1_000_000);
+    assert_eq!(token.balance(&recipient), 0);
+    assert_eq!(token.allowance(&user, &spender), 500_000);
+}
+
+#[test]
+fn test_frozen_account_cannot_approve() {
+    let env = Env::default();
+    let (token, admin, user) = setup(&env);
+    let spender = Address::generate(&env);
+    let expiry = Some(env.ledger().sequence() + 10);
+
+    token.freeze_account(&admin, &user);
+
+    let result = token.try_approve(&user, &spender, &1_000i128, &expiry);
+    assert_eq!(result, Err(Ok(ContractError::AccountFrozen)));
+    assert_eq!(token.allowance(&user, &spender), 0);
+}
+
+#[test]
+fn test_frozen_account_cannot_delegate() {
+    let env = Env::default();
+    let (token, admin, user) = setup(&env);
+    let delegate = Address::generate(&env);
+
+    token.transfer(&admin, &user, &1_000_000i128);
+    token.freeze_account(&admin, &user);
+
+    let result = token.try_delegate(&user, &delegate);
+    assert_eq!(result, Err(Ok(ContractError::AccountFrozen)));
+    assert_eq!(token.get_delegation(&user), None);
+}
+
+#[test]
+fn test_frozen_account_cannot_vote() {
+    let env = Env::default();
+    let (token, admin, user) = setup(&env);
+    let proposal_id = 1u32;
+
+    token.transfer(&admin, &user, &1_000_000i128);
+    token.freeze_account(&admin, &user);
+
+    let result = token.try_vote(&user, &proposal_id, &true);
+    assert_eq!(result, Err(Ok(ContractError::AccountFrozen)));
+    assert_eq!(token.get_vote(&user, &proposal_id), None);
+}
+
+#[test]
+fn test_unfreeze_restores_all_operations() {
+    let env = Env::default();
+    let (token, admin, user) = setup(&env);
+    let spender = Address::generate(&env);
+    let delegate = Address::generate(&env);
+    let recipient = Address::generate(&env);
+    let expiry = Some(env.ledger().sequence() + 10);
+
+    token.transfer(&admin, &user, &1_000_000i128);
+    token.freeze_account(&admin, &user);
+    token.unfreeze_account(&admin, &user);
+
+    token.approve(&user, &spender, &500_000i128, &expiry);
+    assert_eq!(token.allowance(&user, &spender), 500_000);
+
+    token.transfer_from(&spender, &user, &recipient, &100_000i128);
+    assert_eq!(token.balance(&recipient), 100_000);
+
+    token.transfer(&user, &recipient, &100_000i128);
+    assert_eq!(token.balance(&recipient), 200_000);
+
+    token.delegate(&user, &delegate);
+    assert_eq!(token.get_delegation(&user), Some(delegate));
+
+    token.vote(&user, &1u32, &true);
+    assert_eq!(token.get_vote(&user, &1u32), Some(true));
+}
+
+#[test]
+fn test_freeze_and_unfreeze_emit_events() {
+    let env = Env::default();
+    let (token, admin, user) = setup(&env);
+
+    token.freeze_account(&admin, &user);
+    let events = env.events().all();
+    assert!(events.iter().any(|(_, topics, _)| {
+        topics
+            .get(0)
+            .map(|t| t == soroban_sdk::Symbol::new(&env, "account_frozen").into())
+            .unwrap_or(false)
+    }));
+
+    token.unfreeze_account(&admin, &user);
+    let events = env.events().all();
+    assert!(events.iter().any(|(_, topics, _)| {
+        topics
+            .get(0)
+            .map(|t| t == soroban_sdk::Symbol::new(&env, "account_unfrozen").into())
+            .unwrap_or(false)
+    }));
 }

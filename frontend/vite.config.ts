@@ -13,6 +13,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { visualizer } from 'rollup-plugin-visualizer';
+import { VitePWA } from 'vite-plugin-pwa';
 import { cspNoncePlugin } from './vite-plugin-csp-nonce';
 
 // ── CSP values ────────────────────────────────────────────────────────────────
@@ -82,6 +83,52 @@ export default defineConfig(({ mode }) => ({
     // nonce to dynamically injected <style> tags, so style-src can drop
     // 'unsafe-inline' in production.
     ...(mode === 'production' ? [cspNoncePlugin()] : []),
+    // Issue #594: PWA service worker + offline fallback.
+    // - Generates sw.js at the site root so its default scope covers the whole app.
+    // - Serves public/offline.html for navigation requests when the network is down.
+    // - Precaches the app shell and caches recently loaded proposal API responses
+    //   for offline read access; caches are invalidated on the next online session.
+    VitePWA({
+      registerType: 'autoUpdate',
+      // public/offline.html is copied verbatim into dist/ by Vite; it is also
+      // precached below so it is available without a network round-trip.
+      includeAssets: ['offline.html', 'manifest.json'],
+      manifest: false, // manifest.json lives in public/ and is already linked
+      workbox: {
+        // Serve the offline fallback for navigation requests (SPA routes).
+        navigateFallback: '/offline.html',
+        navigateFallbackAllowlist: [/^(?!\/(api|assets)\/).*/],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
+        globIgnores: ['**/stats.html'],
+        cleanupOutdatedCaches: true,
+        clientsClaim: true,
+        skipWaiting: true,
+        runtimeCaching: [
+          {
+            // Recently loaded proposals: network-first so fresh data wins when
+            // online, falling back to the cache when offline.
+            urlPattern: ({ url }) =>
+              url.pathname.startsWith('/api/proposals') ||
+              url.pathname.startsWith('/api/governance'),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'proposals-cache',
+              networkTimeoutSeconds: 5,
+              expiration: {
+                maxEntries: 50,
+                maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
+      },
+      devOptions: {
+        enabled: false,
+      },
+    }),
     // Bundle analysis (Issue #396): `vite build --report` writes dist/stats.html
     ...(process.argv.includes('--report')
       ? [
@@ -104,6 +151,8 @@ export default defineConfig(({ mode }) => ({
 
   build: {
     outDir: 'dist',
+    // public/ (manifest.json, offline.html, icons) is copied to dist/ as-is.
+    publicDir: 'public',
     sourcemap: true,
     rollupOptions: {
       output: {

@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    contract, contractimpl, testutils::{Address as _, Ledger, Events}, Address, Env, String, Symbol, vec, IntoVal, BytesN, Val
+    contract, contractimpl, testutils::{Address as _, Ledger, Events, MockAuth, MockAuthInvoke}, Address, Env, String, Symbol, vec, IntoVal, BytesN, Val
 };
 
 use crate::{
@@ -836,6 +836,47 @@ fn test_finalise_passed() {
     gov.finalise(&id);
     let updated = gov.get_proposal(&id);
     assert_eq!(updated.state, ProposalState::Passed);
+}
+
+/// Issue #610: `finalise()` is permissionless. Any address (e.g. a keeper bot)
+/// may finalise a proposal once voting has ended; the caller does not need to
+/// be the proposer or the admin, and no authorization is required.
+#[test]
+fn test_finalise_is_permissionless_for_non_proposer_non_admin() {
+    let env = Env::default();
+    let (gov, _, admin, proposer, _) = setup(&env);
+    let id = gov.create_proposal(
+        &proposer,
+        &String::from_str(&env, "Permissionless finalise"),
+        &String::from_str(&env, "Finalised by an arbitrary third party"),
+        &5_000_000i128,
+        &604_800u64,
+        &None,
+        &None,
+        &vec![&env],
+    );
+    gov.cast_vote(&proposer, &id, &Vote::Yes);
+    env.ledger().set_timestamp(gov.get_proposal(&id).end_time + 1);
+
+    // `finalise()` takes no caller argument, so supply only the keeper's
+    // authorization: a proposer or admin auth requirement would fail here.
+    let keeper = Address::generate(&env);
+    assert_ne!(keeper, proposer);
+    assert_ne!(keeper, admin);
+    gov.mock_auths(&[MockAuth {
+        address: &keeper,
+        invoke: &MockAuthInvoke {
+            contract: &gov.address,
+            fn_name: "finalise",
+            args: (id,).into_val(&env),
+            sub_invokes: &[],
+        },
+    }])
+    .finalise(&id);
+
+    // No address was asked to authorize the call.
+    assert!(env.auths().is_empty());
+    assert_eq!(gov.get_proposal(&id).state, ProposalState::Passed);
 }
 
 #[test]
@@ -1981,6 +2022,64 @@ fn test_proposal_count_query() {
     assert_eq!(gov.proposal_count(), 3u64);
 }
 
+/// Issue #556: concurrent proposal creation by multiple proposers.
+///
+/// Simulates 5 distinct proposers creating proposals in rapid sequence and
+/// verifies that unique sequential IDs are assigned, that `ProposalCount`
+/// reflects all creations, and that `ActiveProposalCount` matches the number
+/// of active proposals.
+#[test]
+fn test_concurrent_proposal_creation_multiple_proposers() {
+    let env = Env::default();
+    let (gov, token, admin, _, _) = setup(&env);
+
+    // Create 5 distinct proposers, each funded before any proposal is created
+    // so that every snapshot captures the proposer's balance.
+    let mut proposers = soroban_sdk::Vec::new(&env);
+    for _ in 0..5 {
+        let proposer = Address::generate(&env);
+        token.mint(&admin, &proposer, &1_000_000i128);
+        proposers.push_back(proposer);
+    }
+
+    // Rapid sequence: each proposer creates a proposal back-to-back.
+    let mut ids = soroban_sdk::Vec::new(&env);
+    for i in 0..5u32 {
+        let proposer = proposers.get(i).unwrap();
+        let id = gov.create_proposal(
+            &proposer,
+            &String::from_str(&env, "Concurrent Proposal"),
+            &String::from_str(&env, "Created in rapid sequence by a distinct proposer"),
+            &1_000_000i128,
+            &604_800u64,
+            &None,
+            &None,
+        );
+        ids.push_back(id);
+    }
+
+    // IDs must be unique and sequential (0..5).
+    for i in 0..5u32 {
+        assert_eq!(ids.get(i).unwrap(), i as u64, "proposal IDs must be sequential");
+    }
+
+    // ProposalCount must equal the number of created proposals.
+    assert_eq!(gov.proposal_count(), 5u64);
+
+    // ActiveProposalCount must equal the number of active proposals.
+    let active = gov.get_proposals_by_state(&ProposalState::Active, &0, &20);
+    assert_eq!(active.len(), 5u32, "all 5 proposals should be active");
+
+    // Each proposal must be retrievable and owned by its respective proposer.
+    for i in 0..5u32 {
+        let id = ids.get(i).unwrap();
+        let proposal = gov.get_proposal(&id);
+        assert_eq!(proposal.id, id);
+        assert_eq!(proposal.proposer, proposers.get(i).unwrap());
+        assert_eq!(proposal.state, ProposalState::Active);
+    }
+}
+
 /// Issue #443: get_config() exposes all governance parameters.
 #[test]
 fn test_get_config_returns_all_governance_params() {
@@ -2845,4 +2944,29 @@ fn test_upgrade_preserves_multiple_proposals_state() {
     // Vote records preserved
     assert!(gov.has_voted(&id1, &voter));
     assert!(gov.has_voted(&id2, &voter2));
+}
+
+// ---------------------------------------------------------------------------
+// ping health check (#623)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_ping_reflects_pause_state() {
+    let env = Env::default();
+    let (gov, _, admin, _, _) = setup_with_threshold(&env, 0u32);
+
+    assert!(gov.ping());
+    gov.pause(&admin);
+    assert!(!gov.ping());
+    gov.unpause(&admin);
+    assert!(gov.ping());
+}
+
+#[test]
+fn test_ping_uninitialized_returns_not_initialized() {
+    let env = Env::default();
+    let gov_id = env.register(GovernanceContract, ());
+    let gov = GovernanceContractClient::new(&env, &gov_id);
+
+    assert_eq!(gov.try_ping(), Err(Ok(ContractError::NotInitialized.into())));
 }

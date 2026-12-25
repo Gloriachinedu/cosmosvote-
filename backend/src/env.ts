@@ -65,6 +65,16 @@ const envSchema = z.object({
       'HORIZON_MAX_RETRIES must be a positive integer',
     ),
 
+  // ── Rate limiting ─────────────────────────────────────────────────────────
+  SUBSCRIPTION_RATE_LIMIT_PER_HOUR: z
+    .string()
+    .optional()
+    .transform((v) => (v ? Number(v) : 10))
+    .refine(
+      (n) => Number.isInteger(n) && n > 0,
+      'SUBSCRIPTION_RATE_LIMIT_PER_HOUR must be a positive integer',
+    ),
+
   // ── Health server ─────────────────────────────────────────────────────────
   HEALTH_PORT: z
     .string()
@@ -97,8 +107,21 @@ const envSchema = z.object({
   FAUCET_SECRET_KEY_AWS_SECRET_ID: z.string().min(1).optional(),
 
   // Deprecated: raw secret in env var, supported for local dev only.
+  // NOTE: secret env vars (e.g. FAUCET_SECRET_KEY) are covered by pino
+  // redaction in logger.ts; never echo their values in validation errors.
   FAUCET_SECRET_KEY: z.string().optional(),
+
+  // Amount of tokens dispensed per faucet claim (positive integer, in base units).
+  FAUCET_CLAIM_AMOUNT: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === '' ? 100 : Number(v)))
+    .refine(
+      (n) => Number.isInteger(n) && n > 0,
+      'FAUCET_CLAIM_AMOUNT must be a positive integer',
+    ),
 }).superRefine((env, ctx) => {
+  // Messages below reference variable names only — never secret values.
   if (env.FAUCET_ENABLED !== 'true') return;
 
   const sources = [
@@ -158,6 +181,8 @@ export function loadEnv(): Env {
   const result = envSchema.safeParse(process.env);
 
   if (!result.success) {
+    // Only issue paths and messages are emitted; Zod messages here never
+    // include received values, so secrets cannot leak into stderr.
     const issues = result.error.issues
       .map((i) => `  • ${i.path.join('.')}: ${i.message}`)
       .join('\n');

@@ -67,6 +67,96 @@ export interface WebhookPayload {
   data: unknown;
 }
 
+/** Raw Horizon event record as received from the RPC node (untrusted). */
+export interface HorizonEventRecord {
+  id: string;
+  ledger: number;
+  contract_id: string;
+  topic: string[];
+  value: unknown;
+  created_at: string;
+}
+
+export type ParseEventResult =
+  | { ok: true; payload: WebhookPayload }
+  | { ok: false; reason: string };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validate and normalize a single untrusted Horizon event record.
+ * Never throws: malformed input yields `{ ok: false, reason }`.
+ */
+export function parseEvent(raw: unknown): ParseEventResult {
+  try {
+    if (!isPlainObject(raw)) {
+      return { ok: false, reason: 'event is not an object' };
+    }
+    const { id, ledger, contract_id: contractId, topic, value, created_at: createdAt } = raw;
+
+    if (typeof id !== 'string' || id.length === 0) {
+      return { ok: false, reason: 'missing or invalid "id"' };
+    }
+    if (typeof ledger !== 'number' || !Number.isFinite(ledger) || ledger < 0) {
+      return { ok: false, reason: 'missing or invalid "ledger"' };
+    }
+    if (typeof contractId !== 'string' || contractId.length === 0) {
+      return { ok: false, reason: 'missing or invalid "contract_id"' };
+    }
+    if (!Array.isArray(topic) || topic.some((t) => typeof t !== 'string')) {
+      return { ok: false, reason: 'missing or invalid "topic"' };
+    }
+    if (value === undefined) {
+      return { ok: false, reason: 'missing "value"' };
+    }
+    if (typeof createdAt !== 'string' || Number.isNaN(Date.parse(createdAt))) {
+      return { ok: false, reason: 'missing or invalid "created_at"' };
+    }
+
+    return {
+      ok: true,
+      payload: {
+        contractId,
+        event: topic[0] ?? '',
+        ledger,
+        data: value,
+      },
+    };
+  } catch (err) {
+    return { ok: false, reason: `unexpected parse error: ${getErrorMessage(err)}` };
+  }
+}
+
+/**
+ * Parse a batch of untrusted Horizon event records.
+ * Malformed records are logged at WARN and skipped (never retried).
+ */
+export function parseEvents(rawEvents: unknown): WebhookPayload[] {
+  if (!Array.isArray(rawEvents)) {
+    logger.warn(
+      { event: 'malformed_event_batch', context: 'event-parsing' },
+      'event batch is not an array — skipping'
+    );
+    return [];
+  }
+
+  const payloads: WebhookPayload[] = [];
+  for (const raw of rawEvents) {
+    const result = parseEvent(raw);
+    if (!result.ok) {
+      logger.warn(
+        { event: 'malformed_event', context: 'event-parsing', reason: result.reason },
+        'malformed Horizon event skipped'
+      );
+      continue;
+    }
+    payloads.push(result.payload);
+  }
+  return payloads;
+}
+
 export interface NotificationServiceConfig {
   rpcUrl: string;
   contractId: string;
@@ -124,13 +214,13 @@ export class NotificationService {
 
   async pollEvents(): Promise<WebhookPayload[]> {
     try {
-      const response = await axios.post<{ events: WebhookPayload[] }>(
+      const response = await axios.post<{ events?: unknown }>(
         `${this.config.rpcUrl}/getEvents`,
         { contractIds: [this.config.contractId] },
         { timeout: 10_000 }
       );
       this.consecutiveFailures = 0;
-      return response.data.events ?? [];
+      return this.parseEvents(response.data?.events);
     } catch (err) {
       this.consecutiveFailures += 1;
       const alertThresholdReached = this.consecutiveFailures >= MAX_POLL_FAILURES;
@@ -266,6 +356,16 @@ export class NotificationService {
     return this.db
       .prepare('SELECT id, payload, error, attempts, created_at FROM dead_letter ORDER BY id DESC LIMIT ?')
       .all(limit) as DeadLetterEntry[];
+  }
+
+  /** Parse untrusted Horizon event records, logging and skipping malformed ones. */
+  parseEvents(rawEvents: unknown): WebhookPayload[] {
+    return parseEvents(rawEvents);
+  }
+
+  /** Parse a single untrusted Horizon event record. */
+  parseEvent(raw: unknown): ParseEventResult {
+    return parseEvent(raw);
   }
 
   async runOnce(): Promise<void> {

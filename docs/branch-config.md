@@ -59,6 +59,13 @@ and fails the check if any requirement is missing.
 | Required approving reviews | **≥ 1** |
 | Require status checks to pass before merging | ✅ Enabled |
 | Require branches to be up to date before merging | ✅ Enabled |
+| Require signed commits | ✅ Enabled (also on `release/*`) |
+
+Signed commits are managed by `require_signed_commits` in `infra/terraform`.
+**Before applying it**, confirm every maintainer has completed the
+[signing setup](../CONTRIBUTING.md#signing-commits); unsigned pushes and merges
+are rejected once it is active. The `Signed Commits` workflow also verifies the
+commit that lands on `main` or `release/*`.
 
 ### Required status checks
 
@@ -95,6 +102,12 @@ gh api -X PUT repos/:owner/:repo/branches/main/protection \
   -f required_status_checks_contexts="Contracts (Rust stable)" \
   -f enforce_admins=true \
   -f restrictions=
+```
+
+Require signed commits on `main`:
+
+```bash
+gh api -X POST repos/:owner/:repo/branches/main/protection/required_signatures
 ```
 
 Or configure via **Settings → Branches → Branch protection rules** in the

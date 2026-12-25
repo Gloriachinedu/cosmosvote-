@@ -14,6 +14,7 @@ pub enum InstanceKey {
     Symbol,
     Decimals,
     Paused,
+    MetadataUri,
 }
 
 #[soroban_sdk::contracttype]
@@ -24,6 +25,8 @@ pub enum PersistentKey {
     Delegation(Address),
     /// Maps a delegate → the addresses delegating voting power to them.
     Delegators(Address),
+    /// Marks an account as frozen (compromised key pending investigation).
+    Frozen(Address),
 }
 
 #[soroban_sdk::contracttype]
@@ -131,6 +134,16 @@ impl TokenStorage {
     }
     pub fn set_paused(env: &Env, v: bool) {
         env.storage().instance().set(&InstanceKey::Paused, &v);
+    }
+
+    pub fn metadata_uri(env: &Env) -> String {
+        env.storage()
+            .instance()
+            .get(&InstanceKey::MetadataUri)
+            .unwrap_or(String::from_slice(env, ""))
+    }
+    pub fn set_metadata_uri(env: &Env, v: &String) {
+        env.storage().instance().set(&InstanceKey::MetadataUri, v);
     }
 
     pub fn balance(env: &Env, owner: &Address) -> i128 {
@@ -286,6 +299,29 @@ impl TokenStorage {
         } else {
             env.storage().persistent().set(&key, &delegators);
             Self::bump_persistent_ttl(env, &key);
+        }
+    }
+
+    /// Returns whether `account` is currently frozen.
+    pub fn is_frozen(env: &Env, account: &Address) -> bool {
+        let key = PersistentKey::Frozen(account.clone());
+        if let Some(frozen) = env.storage().persistent().get::<PersistentKey, bool>(&key) {
+            Self::bump_persistent_ttl(env, &key);
+            frozen
+        } else {
+            false
+        }
+    }
+
+    /// Freeze or unfreeze `account`. Freezing stores a persistent flag (with TTL
+    /// bump); unfreezing removes the entry entirely.
+    pub fn set_frozen(env: &Env, account: &Address, frozen: bool) {
+        let key = PersistentKey::Frozen(account.clone());
+        if frozen {
+            env.storage().persistent().set(&key, &true);
+            Self::bump_persistent_ttl(env, &key);
+        } else {
+            env.storage().persistent().remove(&key);
         }
     }
 
