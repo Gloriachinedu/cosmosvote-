@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Header } from './Header';
+import { useWalletStore } from '../store/walletStore';
 
 describe('Header', () => {
   const defaultProps = {
@@ -12,6 +13,10 @@ describe('Header', () => {
     theme: 'dark' as const,
     onToggleTheme: vi.fn(),
   };
+
+  beforeEach(() => {
+    useWalletStore.setState({ hasDraft: false });
+  });
 
   it('renders the brand and title', () => {
     render(<Header {...defaultProps} />);
@@ -59,6 +64,69 @@ describe('Header', () => {
     const themeButton = screen.getByLabelText(/Switch to light mode/i);
     fireEvent.click(themeButton);
     expect(onToggleTheme).toHaveBeenCalledTimes(1);
+  });
+
+  describe('Disconnect confirmation (Issue #545)', () => {
+    const connectedProps = {
+      ...defaultProps,
+      walletAddress: 'GABC1234567890ABCDEF1234567890ABCDEF',
+      tokenBalance: 1000000n,
+    };
+
+    it('disconnects immediately with no modal when there is no draft', () => {
+      useWalletStore.setState({ hasDraft: false });
+      const onDisconnect = vi.fn();
+      render(<Header {...connectedProps} onDisconnect={onDisconnect} />);
+
+      fireEvent.click(screen.getAllByText(/Disconnect/i)[0]);
+
+      expect(onDisconnect).toHaveBeenCalledTimes(1);
+      expect(
+        screen.queryByText(/Disconnecting will discard your unsaved draft/i)
+      ).not.toBeInTheDocument();
+    });
+
+    it('shows confirmation modal and defers disconnect when a draft exists', () => {
+      useWalletStore.setState({ hasDraft: true });
+      const onDisconnect = vi.fn();
+      render(<Header {...connectedProps} onDisconnect={onDisconnect} />);
+
+      fireEvent.click(screen.getAllByText(/Disconnect/i)[0]);
+
+      expect(
+        screen.getByText(/Disconnecting will discard your unsaved draft/i)
+      ).toBeInTheDocument();
+      expect(onDisconnect).not.toHaveBeenCalled();
+    });
+
+    it('calls onDisconnect when the confirmation modal is confirmed', () => {
+      useWalletStore.setState({ hasDraft: true });
+      const onDisconnect = vi.fn();
+      render(<Header {...connectedProps} onDisconnect={onDisconnect} />);
+
+      fireEvent.click(screen.getAllByText(/Disconnect/i)[0]);
+      fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+
+      expect(onDisconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it('cancels the modal on Escape without disconnecting', () => {
+      useWalletStore.setState({ hasDraft: true });
+      const onDisconnect = vi.fn();
+      render(<Header {...connectedProps} onDisconnect={onDisconnect} />);
+
+      fireEvent.click(screen.getAllByText(/Disconnect/i)[0]);
+      expect(
+        screen.getByText(/Disconnecting will discard your unsaved draft/i)
+      ).toBeInTheDocument();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+
+      expect(
+        screen.queryByText(/Disconnecting will discard your unsaved draft/i)
+      ).not.toBeInTheDocument();
+      expect(onDisconnect).not.toHaveBeenCalled();
+    });
   });
 
   describe('Mobile menu (Issue #135)', () => {

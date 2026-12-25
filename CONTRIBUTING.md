@@ -113,6 +113,7 @@ The templates in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) prompt for
 - [ ] State updates are covered by unit tests
 - [ ] Failure cases are covered by `try_*` tests
 - [ ] Every new `ContractError` variant has a test in `error_coverage_tests.rs` asserting its exact numeric code (100% error-variant coverage)
+- [ ] Any new `BREAKING CHANGE` entry in `CHANGELOG.md` has a corresponding test tagged `regression` (runnable via `cargo test regression`) added in the same PR
 - [ ] Property tests are added or updated for contract invariants
 - [ ] Events are emitted for relevant state changes
 - [ ] Storage schema changes are tracked in storage helpers
@@ -128,6 +129,7 @@ The templates in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) prompt for
 - [ ] Code is formatted (`make fmt-check`)
 - [ ] New features include tests
 - [ ] Bug fixes include a regression test
+- [ ] Any new `BREAKING CHANGE` entry in `CHANGELOG.md` includes a corresponding `regression`-tagged test (runnable via `cargo test regression`) in the same PR
 - [ ] Documentation updated if public API changed
 - [ ] CHANGELOG.md updated under `[Unreleased]`
 

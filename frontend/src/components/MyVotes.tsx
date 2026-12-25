@@ -15,6 +15,7 @@
 import { useState } from 'react';
 import type { Proposal, VoteRecord, ProposalState } from '../types';
 import { formatTokenAmount } from '../utils';
+import { exportVotesToCsv } from '../utils/csvExport';
 import styles from './MyVotes.module.css';
 import skeletonStyles from './ProposalSkeleton.module.css';
 
@@ -27,6 +28,8 @@ interface MyVotesProps {
   decimals: number;
   /** True while vote history data is being fetched. */
   loading: boolean;
+  /** Connected wallet address, used in the CSV export filename. */
+  walletAddress?: string;
 }
 
 const VOTE_ICON: Record<string, string> = {
@@ -66,7 +69,7 @@ function MyVotesSkeleton() {
   );
 }
 
-export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps) {
+export function MyVotes({ proposals, votedMap, decimals, loading, walletAddress }: MyVotesProps) {
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('All');
 
   // Build the list of voted proposals with their VoteRecord attached
@@ -80,12 +83,41 @@ export function MyVotes({ proposals, votedMap, decimals, loading }: MyVotesProps
       ? votedProposals
       : votedProposals.filter(({ proposal }) => proposal.state === outcomeFilter);
 
+  const handleExportCsv = () => {
+    if (filtered.length === 0) return;
+    exportVotesToCsv(
+      filtered.map(({ proposal, record }) => ({
+        proposal_id: String(proposal.id),
+        proposal_title: proposal.title,
+        vote: record.vote,
+        weight: formatTokenAmount(record.weight, decimals),
+        timestamp: String(
+          (record as VoteRecord & { timestamp?: number | bigint }).timestamp ??
+            (proposal as Proposal & { timestamp?: number | bigint }).timestamp ??
+            '',
+        ),
+      })),
+      walletAddress,
+    );
+  };
+
   return (
     <section aria-labelledby="my-votes-heading" className={styles.container}>
       <div className={styles.header}>
         <h3 id="my-votes-heading" className={styles.heading}>
           🗳️ My Votes
         </h3>
+        {!loading && votedProposals.length > 0 && (
+          <button
+            type="button"
+            className={styles.exportBtn}
+            onClick={handleExportCsv}
+            disabled={filtered.length === 0}
+            aria-label="Export vote history as CSV"
+          >
+            ⬇️ Export CSV
+          </button>
+        )}
         {/* Filter by outcome */}
         <div className={styles.filterRow} role="group" aria-label="Filter votes by outcome">
           {OUTCOME_FILTERS.map(f => (

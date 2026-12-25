@@ -47,6 +47,8 @@ mod voter_cap_tests;
 mod error_coverage_tests;
 #[cfg(test)]
 mod quorum_tests;
+#[cfg(test)]
+mod regression_tests;
 
 use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, String, Vec};
 
