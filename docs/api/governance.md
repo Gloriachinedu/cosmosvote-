@@ -440,6 +440,22 @@ Read-only accessors for admin address, pending admin (if any), and contract vers
 
 ---
 
+## `ping`
+
+```rust
+pub fn ping(env: Env) -> bool
+```
+
+Lightweight liveness check for keepers and monitoring. Read-only, no authentication.
+
+| Contract state | Result |
+|----------------|--------|
+| Initialized, not paused | `true` |
+| Initialized, paused | `false` |
+| Not initialized | Fails with `NotInitialized (2)` |
+
+---
+
 ## Error Code Reference
 
 | Code | Name | Description |

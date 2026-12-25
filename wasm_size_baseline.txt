@@ -23,3 +23,10 @@ fn:treasury::withdraw: 2000
 fn:treasury::query_balance: 550
 fn:treasury::query_config: 600
 fn:treasury::update_config: 1450
+
+# Baseline update policy:
+# - Entries above are byte sizes of built contract artifacts (and per-function
+#   sizes) consumed by the WASM size regression check in CI.
+# - CI fails if any artifact exceeds its baseline by more than 5%.
+# - Any change to this file (baseline updates) requires explicit maintainer
+#   approval before merge.

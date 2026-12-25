@@ -95,4 +95,18 @@ impl TokenEvents {
             new_wasm_hash.clone(),
         );
     }
+
+    pub fn account_frozen(env: &Env, admin: &Address, account: &Address) {
+        env.events().publish(
+            (symbol_short!("token"), symbol_short!("freeze")),
+            (admin.clone(), account.clone()),
+        );
+    }
+
+    pub fn account_unfrozen(env: &Env, admin: &Address, account: &Address) {
+        env.events().publish(
+            (symbol_short!("token"), symbol_short!("unfreeze")),
+            (admin.clone(), account.clone()),
+        );
+    }
 }

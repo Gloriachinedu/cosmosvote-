@@ -17,7 +17,39 @@ Please report security issues by emailing **joymercy7879@gmail.com** with:
 3. Potential impact assessment
 4. Any suggested mitigations
 
-You will receive an acknowledgment within **48 hours** and a full response within **7 days**.
+You will receive an acknowledgment within **48 hours** and a full response within **7 days**. See the [Response Timeline](#response-timeline) below for the full SLA.
+
+### Encrypted Disclosure (PGP / Keybase)
+
+For sensitive reports, please encrypt your message before sending it.
+
+- **Keybase:** [https://keybase.io/cosmosvote](https://keybase.io/cosmosvote) (verify the fingerprint before use)
+- **PGP public key:**
+
+```
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+Comment: CosmosVote Security Contact <joymercy7879@gmail.com>
+Comment: Fingerprint: 0000 0000 0000 0000 0000  0000 0000 0000 0000 0000
+
+(placeholder — replace with the published public key block)
+-----END PGP PUBLIC KEY BLOCK-----
+```
+
+If you cannot use encryption, plain email to **joymercy7879@gmail.com** is still accepted.
+
+## Response Timeline
+
+We commit to the following service levels for all security reports:
+
+| Stage | Target | Notes |
+|-------|--------|-------|
+| Acknowledgment | **48 hours** | Confirmation that the report was received and is being reviewed |
+| Triage | **7 days** | Severity assessment, initial impact analysis, and a point of contact assigned |
+| Patch (critical) | **90 days** | Fix developed, tested, and released for critical vulnerabilities |
+| Patch (high) | **30 days** | Fix released for high-severity vulnerabilities |
+| Patch (moderate/low) | **Next scheduled release** | Fix released in the next regular release cycle |
+
+Our 90-day critical patch window is consistent with industry norms, including [Google Project Zero's 90-day disclosure policy](https://googleprojectzero.blogspot.com/2021/04/policy-and-disclosure-faq.html). If a fix cannot be completed within the window, we will communicate the reason and a revised timeline to the reporter before the deadline.
 
 ## Disclosure Policy
 
@@ -25,6 +57,16 @@ You will receive an acknowledgment within **48 hours** and a full response withi
 - We will coordinate a fix and release before public disclosure.
 - Credit will be given to reporters in the release notes (unless anonymity is requested)
 - We do not pursue legal action against good-faith security researchers
+
+## Hall of Fame
+
+We gratefully credit researchers who responsibly disclose vulnerabilities. Unless you request anonymity, your name (or handle) and the issue you reported will be listed here and in the release notes.
+
+| Researcher | Vulnerability | Reported | Status |
+|------------|---------------|----------|--------|
+| _Your name here_ | _Be the first to be credited_ | — | — |
+
+To be added to the Hall of Fame, include your preferred name/handle in your report, or tell us explicitly if you wish to remain anonymous.
 
 ## Security Properties
 
